@@ -63,6 +63,7 @@ header h1{font-size:34px}
 <p class="muted" style="margin:6px 4px 0">Bright at the top = high sounds like whistles. Bright at the bottom = low sounds like the flame.</p>
 <p style="margin:8px 4px 0">The page hears: <b id="hears">nothing yet</b></p>
 <p class="muted" id="model-state" style="margin:2px 4px 0">Getting the sound model ready…</p>
+<p class="muted" id="dbg" style="margin:2px 4px 0;font-size:13px"></p>
 </div>
 <div id="status" class="alert a-calm" role="status"><b id="s-big">Tap start to begin</b><span id="s-small">Put the phone near the stove, away from heat.</span></div>
 <button id="ack" hidden style="width:100%;margin-top:8px">OK, got it</button>
@@ -257,7 +258,8 @@ function step(d, f, sens, p, rate) {
   if (ex) { const t = topOf(ex.smooth); if (t.p > 0.55) d.heard[t.key] = (d.heard[t.key] || 0) + HOP_S; }
   else if (pr) { const t = topSound(pr); d.heard[t.key] = (d.heard[t.key] || 0) + HOP_S; }
   // whistle: high sounds far above the quiet level held for 0.6 s, or the model is sure it's a whistle
-  const loudHigh = d.t > 3 && ((f.high > d.base.high + S.w && f.tone > 8) || (ex ? ex.raw.whistle > 0.8 && f.tone > 6 : pr && pr.whistle > 0.9 && f.tone > 8));
+  const strictW = d.t > 3 && f.high > d.base.high + S.w && f.tone > 11 && (!ex || ex.raw.whistle > 0.5);
+  const loudHigh = d.milk && !d.file ? strictW : d.t > 3 && ((f.high > d.base.high + S.w && f.tone > 8) || (ex ? ex.raw.whistle > 0.8 && f.tone > 6 : pr && pr.whistle > 0.9 && f.tone > 8));
   if (loudHigh) { d.wOn += HOP_S; d.wOff = 0; } else { d.wOff += HOP_S; if (d.wOff > 0.3) d.wOn = 0; }
   if (d.armed && d.wOn >= 1.0) { d.armed = false; d.whistles.push(d.t); ev.push('whistle'); }
   if (!d.armed && d.wOff >= 1.5) d.armed = true;
@@ -267,30 +269,34 @@ function step(d, f, sens, p, rate) {
   d.bOn = roar ? Math.min(d.bOn + HOP_S, 10) : Math.max(d.bOn - HOP_S * 2, 0);
   const was = d.burner; d.burner = d.bOn >= 5 ? true : d.bOn === 0 ? false : d.burner;
   if (d.burner) d.burnerSec += HOP_S; else if (was) d.burnerSec = 0;
-  // milk: sound slowly gets louder as it heats
+  // milk: compare the pot with itself, using three boiling opinions + loudness
   if (d.milk) {
     const m = d.milk, R = MILK[sens]; m.n++;
-    const sig = ex ? boilSig(ex) : null;
+    if (strictW || loudHigh) m.wLast = d.t;
+    const sigs = { a: ex ? ex.smooth.boiling : null, y: ex ? 5 * ex.yb : null, b: pr ? (m.vb = m.vb == null ? pr.boiling : m.vb + 0.1 * (pr.boiling - m.vb)) : null };
     if (m.n <= 100) {  // first 10 seconds: learn how this pot sounds now
       m.start = m.n === 1 ? f.mid : m.start + (f.mid - m.start) / m.n; m.smooth = m.start;
-      if (sig !== null) { m.sn = (m.sn || 0) + 1; m.sigStart = (m.sigStart || 0) + (sig - (m.sigStart || 0)) / m.sn; }
+      m.base = m.base || {}; m.cnt = m.cnt || {};
+      for (const k in sigs) if (sigs[k] !== null) { m.cnt[k] = (m.cnt[k] || 0) + 1; m.base[k] = (m.base[k] || 0) + (sigs[k] - (m.base[k] || 0)) / m.cnt[k]; }
     } else {
       m.smooth += 0.05 * (f.mid - m.smooth); m.rise = m.smooth - m.start;
       const loud = Math.max(0, Math.min(1, m.rise / S.m));
-      if (sig !== null && m.sn) {
-        const b0 = m.sigStart, soon = sig >= b0 * R.soon && sig - b0 >= 0.05, boil = sig >= Math.max(b0 * R.boil, b0 + 0.15);
-        m.soonT = soon && loud >= 0.4 ? (m.soonT || 0) + HOP_S : 0;
-        m.boilT = boil ? (m.boilT || 0) + HOP_S : 0;
-        if (loudHigh || ex.smooth.whistle > 0.3) m.wLast = d.t;
-        if (d.t - (m.wLast || -99) < 6) { m.soonT = 0; m.boilT = 0; }  // a whistle is not milk boiling
-        m.level = Math.max(loud, Math.min(1, (sig - b0) / Math.max(b0 * (R.boil - 1), 0.15)));
-        if (!m.soonDone && (m.soonT >= 3 || (loud >= 1 && d.t - (m.wLast || -99) >= 6))) { m.soonDone = true; m.soonAt = d.t; ev.push('milk-soon'); }
-        if (!m.done && m.boilT >= 3) { m.done = true; m.at = d.t; m.why = 'boiling'; ev.push('milk'); }
-      } else {  // basic model: loudness only
-        d.boil = pr && pr.boiling > 0.6 ? d.boil + HOP_S : 0;
-        m.level = loud;
-        if (!m.done && (loud >= 1 || d.boil >= 2)) { m.done = true; m.at = d.t; m.why = d.boil >= 2 ? 'boiling' : 'rising'; ev.push('milk'); }
+      let soon = false, boil = false, lvl = loud;
+      m.now = sigs;
+      for (const k in sigs) {
+        const v = sigs[k], b0 = m.base[k]; if (v === null || b0 == null) continue;
+        const gap = k === 'b' ? 0.25 : 0.15;
+        if (v >= b0 * R.soon && v - b0 >= gap / 3) soon = true;
+        if (v >= Math.max(b0 * R.boil, b0 + gap)) boil = true;
+        lvl = Math.max(lvl, Math.min(1, (v - b0) / Math.max(b0 * (R.boil - 1), gap)));
       }
+      if (pr && pr.boiling > 0.6) boil = true;  // the basic model's old boiling rule, which caught real milk
+      const whistleNear = d.t - (m.wLast || -99) < 4;
+      m.soonT = ((soon && loud >= 0.3) || loud >= 0.8) && !whistleNear ? (m.soonT || 0) + HOP_S : 0;
+      m.boilT = (boil || loud >= 1) && !whistleNear ? (m.boilT || 0) + HOP_S : 0;
+      m.level = lvl;
+      if (!m.soonDone && m.soonT >= 3) { m.soonDone = true; m.soonAt = d.t; ev.push('milk-soon'); }
+      if (!m.done && m.boilT >= 2.5) { m.done = true; m.at = d.t; m.why = 'boiling'; ev.push('milk'); }
     }
   }
   // quiet level drifts slowly, only while things are calm
@@ -396,8 +402,14 @@ function tick() {
   g.drawImage(cv, -2, 0); column(cv, p, sr, cv.width - 2, 2);
   if (!listening) return;
   const ev = step(det, f, +$('sens').value, p, sr);
-  if (det.ext) $('hears').textContent = hearsText(det.ext);
+  const mk = det.milk;
+  if (mk && mk.n > 100) $('hears').textContent = 'Flame on · ' + (mk.done ? 'Boiling' : mk.soonDone ? 'About to boil' : 'Heating');
+  else if (det.ext) $('hears').textContent = hearsText(det.ext);
   else if (det.probs) { const t = topSound(det.probs); $('hears').textContent = t.p > 0.5 ? `${t.name}${t.p > 0.8 ? '' : ' (maybe)'}` : 'Not sure'; }
+  if (mk && mk.now && mk.base) {
+    const fmt = k => mk.now[k] == null || mk.base[k] == null ? '–' : `${mk.now[k].toFixed(2)} (start ${mk.base[k].toFixed(2)})`;
+    $('dbg').textContent = `Test details · new model ${fmt('a')} · YAMNet ${fmt('y')} · basic model ${fmt('b')} · louder by ${Math.max(0, mk.rise || 0).toFixed(1)}`;
+  } else $('dbg').textContent = '';
   $('w-count').textContent = det.whistles.length;
   $('b-state').textContent = det.burner ? `On, ${Math.floor(det.burnerSec / 60)} min` : 'Off';
   if (det.milk) { $('m-bar').style.width = Math.round((det.milk.level || 0) * 100) + '%'; if (!det.milk.done) $('m-text').textContent = det.milk.n <= 100 ? 'Learning how this pot sounds…' : det.milk.soonDone ? 'About to boil. Stay close.' : det.milk.level > 0.6 ? 'Getting hot.' : 'Heating up.'; }
@@ -529,7 +541,7 @@ async function fileProbs(ab) {
 function analyse(ab, sens, ext) {
   const rate = ab.sampleRate, len = ab.length, ch = ab.numberOfChannels, mono = new Float32Array(len);
   for (let c = 0; c < ch; c++) { const d = ab.getChannelData(c); for (let i = 0; i < len; i++) mono[i] += d[i] / ch; }
-  const hop = Math.round(rate * HOP_S), d = makeDetector(); d.milk = { n: 0, start: 0, smooth: 0, level: 0, done: false };
+  const hop = Math.round(rate * HOP_S), d = makeDetector(); d.file = true; d.milk = { n: 0, start: 0, smooth: 0, level: 0, done: false };
   const cv = $('g-file'); fit(cv); floorDb = null;
   const frames = Math.max(1, Math.floor((len - N) / hop)), every = Math.max(1, Math.ceil(frames / cv.width));
   let maxBurner = 0, col = 0;
