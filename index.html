@@ -62,6 +62,7 @@ header h1{font-size:34px}
 <canvas id="g-live" class="graph" aria-label="Live sound graph: low sounds at the bottom, high sounds at the top"></canvas>
 <p class="muted" style="margin:6px 4px 0">Bright at the top = high sounds like whistles. Bright at the bottom = low sounds like the flame.</p>
 <p style="margin:8px 4px 0">The page hears: <b id="hears">nothing yet</b></p>
+<p class="muted" id="model-state" style="margin:2px 4px 0">Getting the sound model ready…</p>
 </div>
 <div id="status" class="alert a-calm" role="status"><b id="s-big">Tap start to begin</b><span id="s-small">Put the phone near the stove, away from heat.</span></div>
 <button id="ack" hidden style="width:100%;margin-top:8px">OK, got it</button>
@@ -81,7 +82,7 @@ header h1{font-size:34px}
 <button id="w-reset">Reset count</button>
 </div>
 <button id="go" class="main" style="width:100%;margin-top:12px">Start listening</button>
-<p class="muted">Early version. The sound model learned from only 8 clips found online, so it will make mistakes in your kitchen. Your own recordings will make it better. Start the page before you light the stove.</p>
+<p class="muted">Test version. The sound model learned from about 200 online recordings, not from your kitchen, so it will still make mistakes. Your own recordings will make it better. Start the page before you light the stove.</p>
 </section>
 
 <style>
@@ -131,6 +132,7 @@ header h1{font-size:34px}
 </section>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
 <script>
 {
 const $ = id => document.getElementById(id);
@@ -195,6 +197,36 @@ function predict(frames) {
 }
 function topSound(pr) { let best = 0; MODEL.classes.forEach((c, k) => { if (pr[c] > pr[MODEL.classes[best]]) best = k; }); return { name: MODEL.names[best], key: MODEL.classes[best], p: pr[MODEL.classes[best]] }; }
 
+// --- better sound model: YAMNet "ears" + our small final layer ---
+let YAM = null, HEAD = null;
+const Y_SR = 16000, Y_WIN = 15600, Y_HOP = 0.48;
+function headProbs(e) {
+  const x = Array.from(e, (v, i) => (v - HEAD.mean[i]) / HEAD.scale[i]);
+  let h = x;
+  if (HEAD.w1) h = HEAD.b1.map((b, j) => { let s = b; for (let i = 0; i < x.length; i++) s += x[i] * HEAD.w1[i][j]; return Math.max(0, s); });
+  const o = HEAD.b2.map((b, k) => { let s = b; for (let j = 0; j < h.length; j++) s += h[j] * HEAD.w2[j][k]; return s; });
+  const mx = Math.max(...o), ex = o.map(v => Math.exp(v - mx)), sum = ex.reduce((a, b) => a + b, 0);
+  const pr = {}; HEAD.classes.forEach((c, k) => pr[c] = ex[k] / sum); return pr;
+}
+function avgProbs(list) { const o = {}; for (const c of HEAD.classes) o[c] = list.reduce((a, p) => a + p[c], 0) / list.length; return o; }
+function topOf(pr) { let k = 0; HEAD.classes.forEach((c, i) => { if (pr[c] > pr[HEAD.classes[k]]) k = i; }); return { key: HEAD.classes[k], name: HEAD.names[k], p: pr[HEAD.classes[k]] }; }
+async function embed(wave) {
+  const t = tf.tensor1d(wave), e = YAM.execute(t, 'Identity_1'), d = await e.data(), n = e.shape[0];
+  t.dispose(); e.dispose();
+  const out = []; for (let i = 0; i < n; i++) out.push(d.subarray(i * 1024, (i + 1) * 1024)); return out;
+}
+async function loadYam() {
+  const st = $('model-state');
+  try {
+    if (!window.tf) throw new Error('no tf');
+    HEAD = await (await fetch('model_v1.json')).json();
+    st.textContent = 'Loading the better sound model (about 15 MB, first time only)…';
+    YAM = await tf.loadGraphModel('yamnet/model.json', { onProgress: f => { st.textContent = `Loading the better sound model… ${Math.round(f * 100)}%`; } });
+    await embed(new Float32Array(Y_WIN));
+    st.textContent = 'Better sound model ready.';
+  } catch (err) { YAM = null; st.textContent = 'Using the basic sound model (the better one could not load).'; }
+}
+
 const SENS = [{ w: 20, m: 16, b: 10 }, { w: 15, m: 12, b: 8 }, { w: 10, m: 8, b: 6 }];
 function makeDetector() {
   return { t: 0, base: null, wOn: 0, wOff: 99, armed: true, whistles: [], bOn: 0, burnerSec: 0, burner: false,
@@ -208,14 +240,16 @@ function step(d, f, sens, p, rate) {
   const ev = [];
   d.frames.push(bands(p, rate)); if (d.frames.length > 10) d.frames.shift();
   const pr = d.probs = d.frames.length === 10 ? predict(d.frames) : null;
-  if (pr) { const t = topSound(pr); d.heard[t.key] = (d.heard[t.key] || 0) + HOP_S; }
+  const ex = d.ext;
+  if (ex) { const t = topOf(ex.smooth); if (t.p > 0.55) d.heard[t.key] = (d.heard[t.key] || 0) + HOP_S; }
+  else if (pr) { const t = topSound(pr); d.heard[t.key] = (d.heard[t.key] || 0) + HOP_S; }
   // whistle: high sounds far above the quiet level held for 0.6 s, or the model is sure it's a whistle
-  const loudHigh = d.t > 3 && ((f.high > d.base.high + S.w && f.tone > 8) || (pr && pr.whistle > 0.9 && f.tone > 8));
+  const loudHigh = d.t > 3 && ((f.high > d.base.high + S.w && f.tone > 8) || (ex ? ex.raw.whistle > 0.8 && f.tone > 6 : pr && pr.whistle > 0.9 && f.tone > 8));
   if (loudHigh) { d.wOn += HOP_S; d.wOff = 0; } else { d.wOff += HOP_S; if (d.wOff > 0.3) d.wOn = 0; }
   if (d.armed && d.wOn >= 1.0) { d.armed = false; d.whistles.push(d.t); ev.push('whistle'); }
   if (!d.armed && d.wOff >= 1.5) d.armed = true;
   // burner: steady low roar above the quiet level
-  const cooking = pr && (pr.flame + pr.steam + pr.heating + pr.boiling + pr.whistle) > 0.8;
+  const cooking = ex ? 1 - ex.smooth.quiet - ex.smooth.other > 0.7 : pr && (pr.flame + pr.steam + pr.heating + pr.boiling + pr.whistle) > 0.8;
   const roar = f.low > d.base.low + S.b || cooking;
   d.bOn = roar ? Math.min(d.bOn + HOP_S, 10) : Math.max(d.bOn - HOP_S * 2, 0);
   const was = d.burner; d.burner = d.bOn >= 5 ? true : d.bOn === 0 ? false : d.burner;
@@ -225,8 +259,8 @@ function step(d, f, sens, p, rate) {
     const m = d.milk; m.n++;
     if (m.n <= 50) { m.start = m.n === 1 ? f.mid : m.start + (f.mid - m.start) / m.n; m.smooth = m.start; }
     else { m.smooth += 0.05 * (f.mid - m.smooth); m.rise = m.smooth - m.start; m.level = Math.max(0, Math.min(1, m.rise / S.m));
-      d.hot = pr && pr.heating > 0.6 ? d.hot + HOP_S : 0;
-      d.boil = pr && pr.boiling > 0.6 ? d.boil + HOP_S : 0;
+      d.hot = !ex && pr && pr.heating > 0.6 ? d.hot + HOP_S : 0;
+      d.boil = (ex ? ex.smooth.boiling > 0.6 : pr && pr.boiling > 0.6) ? d.boil + HOP_S : 0;
       if (d.hot >= 3) m.level = Math.max(m.level, 0.8);
       if (!m.done && (m.level >= 1 || d.boil >= 2)) { m.done = true; m.at = d.t; m.why = d.boil >= 2 ? 'boiling' : 'rising'; ev.push('milk'); } }
   }
@@ -272,6 +306,26 @@ document.querySelectorAll('[role=tab]').forEach(b => b.addEventListener('click',
 }));
 
 // --- microphone ---
+const yRing = new Float32Array(Y_WIN); let yPos = 0, yFrac = 0, yLast = 0, ySrc = 48000, yBusy = false, yRecent = [];
+function feedY(x) {
+  const r = ySrc / Y_SR; let p = yFrac;
+  while (p < x.length - 1) {
+    const v = p < 0 ? yLast + (x[0] - yLast) * (p + 1) : x[Math.floor(p)] + (x[Math.floor(p) + 1] - x[Math.floor(p)]) * (p - Math.floor(p));
+    yRing[yPos] = v; yPos = (yPos + 1) % Y_WIN; p += r;
+  }
+  yFrac = p - x.length; yLast = x[x.length - 1];
+}
+async function yTick() {
+  if (!YAM || !listening || yBusy) return;
+  yBusy = true;
+  try {
+    const w = new Float32Array(Y_WIN); for (let i = 0; i < Y_WIN; i++) w[i] = yRing[(yPos + i) % Y_WIN];
+    const e = await embed(w), raw = headProbs(e[0]);
+    yRecent.push(raw); if (yRecent.length > 6) yRecent.shift();
+    if (det) det.ext = { raw, smooth: avgProbs(yRecent) };
+  } catch (err) {}
+  yBusy = false;
+}
 let stream = null, node = null, ring = new Float32Array(N), rpos = 0, sr = 48000, timer = null, wake = null;
 const rec = { on: false, chunks: [], frac: 0, last: 0, n: 0, start: 0, marks: [], rise: null };
 async function startMic() {
@@ -287,7 +341,9 @@ async function startMic() {
   node = ctx.createScriptProcessor(4096, 1, 1);
   const mute = ctx.createGain(); mute.gain.value = 0;
   src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+  ySrc = sr;
   node.onaudioprocess = e => {
+    if (YAM) feedY(e.inputBuffer.getChannelData(0));
     const x = e.inputBuffer.getChannelData(0);
     for (let i = 0; i < x.length; i++) { ring[rpos] = x[i]; rpos = (rpos + 1) % N; }
     if (rec.on) keep(x);
@@ -311,7 +367,8 @@ function tick() {
   g.drawImage(cv, -2, 0); column(cv, p, sr, cv.width - 2, 2);
   if (!listening) return;
   const ev = step(det, f, +$('sens').value, p, sr);
-  if (det.probs) { const t = topSound(det.probs); $('hears').textContent = t.p > 0.5 ? `${t.name} (${t.p > 0.8 ? 'sure' : 'maybe'})` : 'not sure'; }
+  if (det.ext) { const t = topOf(det.ext.smooth); $('hears').textContent = t.p > 0.55 ? `${t.name}${t.p > 0.8 ? '' : ' (maybe)'}` : 'Not sure'; }
+  else if (det.probs) { const t = topSound(det.probs); $('hears').textContent = t.p > 0.5 ? `${t.name}${t.p > 0.8 ? '' : ' (maybe)'}` : 'Not sure'; }
   $('w-count').textContent = det.whistles.length;
   $('b-state').textContent = det.burner ? `On, ${Math.floor(det.burnerSec / 60)} min` : 'Off';
   if (det.milk) { $('m-bar').style.width = Math.round((det.milk.level || 0) * 100) + '%'; if (!det.milk.done) $('m-text').textContent = det.milk.n <= 50 ? 'Learning the starting sound…' : det.milk.level > 0.6 ? 'Getting hot. Stay close.' : 'Heating up.'; }
@@ -327,7 +384,8 @@ $('go').addEventListener('click', async () => {
   fit($('g-live'));
   det = makeDetector(); listening = true; warnedBurner = false;
   $('go').textContent = 'Stop listening'; say('calm', 'Listening', 'Learning how your kitchen sounds when quiet…');
-  if (!timer) timer = setInterval(tick, HOP_S * 1000);
+  yRecent = [];
+  if (!timer) { timer = setInterval(tick, HOP_S * 1000); setInterval(yTick, Y_HOP * 1000); }
 });
 $('m-btn').addEventListener('click', () => {
   if (!listening) { say('warn', 'Start listening first', 'Then tap Watch milk.'); return; }
@@ -416,12 +474,28 @@ $('f-in').addEventListener('change', async e => {
     const ac = new (window.AudioContext || window.webkitAudioContext)();
     const ab = await ac.decodeAudioData(await file.arrayBuffer());
     ac.close && ac.close();
-    const r = analyse(ab, +$('sens').value);
+    const ext = await fileProbs(ab);
+    const r = analyse(ab, +$('sens').value, ext);
     fileShown = true;
     show(r, file.name);
   } catch (err) { out.textContent = 'Could not read this file. Try a .wav or .mp3 file.'; }
 });
-function analyse(ab, sens) {
+async function fileProbs(ab) {
+  if (!YAM) return null;
+  $('f-out').textContent = 'Listening to the file with the better sound model…';
+  const n = Math.ceil(ab.duration * Y_SR), oc = new OfflineAudioContext(1, n, Y_SR), s = oc.createBufferSource();
+  s.buffer = ab; s.connect(oc.destination); s.start();
+  const wave = (await oc.startRendering()).getChannelData(0), out = [], CH = Y_SR * 60;
+  for (let a = 0; a < wave.length; a += CH - Y_WIN) {
+    const part = wave.subarray(a, Math.min(wave.length, a + CH));
+    if (part.length < Y_WIN) break;
+    const e = await embed(part), skip = a === 0 ? 0 : Math.round((Y_WIN / Y_SR) / Y_HOP);
+    e.slice(skip).forEach(v => out.push(headProbs(v)));
+    if (a + CH >= wave.length) break;
+  }
+  return out.map((raw, i) => ({ raw, smooth: avgProbs(out.slice(Math.max(0, i - 5), i + 1)) }));
+}
+function analyse(ab, sens, ext) {
   const rate = ab.sampleRate, len = ab.length, ch = ab.numberOfChannels, mono = new Float32Array(len);
   for (let c = 0; c < ch; c++) { const d = ab.getChannelData(c); for (let i = 0; i < len; i++) mono[i] += d[i] / ch; }
   const hop = Math.round(rate * HOP_S), d = makeDetector(); d.milk = { n: 0, start: 0, smooth: 0, level: 0, done: false };
@@ -430,25 +504,28 @@ function analyse(ab, sens) {
   let maxBurner = 0, col = 0;
   for (let k = 0; k * hop + N <= len; k++) {
     const p = power(mono.subarray(k * hop, k * hop + N));
+    if (ext && ext.length) d.ext = ext[Math.min(ext.length - 1, Math.floor(k * HOP_S / Y_HOP))];
     step(d, features(p, rate), sens, p, rate);
     maxBurner = Math.max(maxBurner, d.burnerSec);
     if (k % every === 0) { column(cv, p, rate, col, 1); col++; }
   }
-  return { secs: len / rate, whistles: d.whistles, burner: maxBurner, milk: d.milk, heard: d.heard };
+  return { secs: len / rate, whistles: d.whistles, burner: maxBurner, milk: d.milk, heard: d.heard, better: !!(ext && ext.length) };
 }
 function show(r, name) {
   const out = $('f-out'); out.innerHTML = '';
   const add = (t, cls) => { const p = document.createElement('p'); p.textContent = t; p.style.margin = '6px 0'; if (cls) p.className = cls; out.append(p); };
   add(`${name} · ${mmss(r.secs)} long`, 'muted');
   add(r.whistles.length ? `Whistles found: ${r.whistles.length}, at ${r.whistles.map(mmss).join(', ')}` : 'No whistles found.');
-  add(r.burner >= 5 ? `Flame sound heard for about ${Math.max(1, Math.round(r.burner / 60))} min.` : 'No steady flame sound found.');
+  add(r.burner >= 5 ? `Flame sound heard for about ${r.burner < 60 ? Math.round(r.burner) + ' seconds' : Math.round(r.burner / 60) + ' min'}.` : 'No steady flame sound found.');
   add(r.milk && r.milk.done ? `${r.milk.why === 'boiling' ? 'Boiling heard' : 'Sound got much louder'} at ${mmss(r.milk.at)}. If this is milk, that is when it would warn you.` : 'The sound did not get steadily louder.');
   const tot = Object.values(r.heard).reduce((a, b) => a + b, 0);
-  if (tot) add('The page mostly heard: ' + MODEL.classes.map((c, k) => [MODEL.names[k], (r.heard[c] || 0) / tot]).filter(x => x[1] >= 0.1).sort((a, b) => b[1] - a[1]).map(x => `${x[0]} (${x[1] >= 0.5 ? 'most of the time' : 'some of the time'})`).join(', ') + '.');
+  const M = r.better ? HEAD : MODEL;
+  if (tot) add('The page mostly heard: ' + M.classes.map((c, k) => [M.names[k], (r.heard[c] || 0) / tot]).filter(x => x[1] >= 0.1).sort((a, b) => b[1] - a[1]).map(x => `${x[0]} (${x[1] >= 0.5 ? 'most of the time' : 'some of the time'})`).join(', ') + '.');
 }
 
 window.addEventListener('resize', () => { if (!$('p-listen').hidden && !listening) fit($('g-live')); });
 fit($('g-live'));
+loadYam();
 }
 </script>
 </body>

@@ -24,21 +24,29 @@ Everything runs on the phone. No sound leaves the device.
 | `scripts/spectrogram.py` | Draws a sound graph of a clip |
 | `scripts/make_test_wav.py`, `scripts/test_page.py` | Make a test sound and test the page in a headless browser |
 
-## Sound model (version 0)
+## Sound model (version 1)
 
-Six kinds of sound: quiet, flame, cooker steam, whistle, getting hot, boiling.
+Five kinds of sound: quiet, cooking (flame on), boiling, whistle, other sounds (talking, TV, mixer, fans).
 
-- Each 1 second of sound becomes 64 numbers: 32 pitch bands (100 to 8,000 Hz), their average and how much they change.
-- A small neural network (64 → 32 → 6) built with scikit-learn.
-- Trained on 8 online clips cut into many 1-second pieces, with pitch changes, background noise and flame mixed in.
-- Held-out accuracy was 93%, but the test pieces came from the same clips, so real kitchens will be worse.
+- **Ears:** Google's free YAMNet model (in `yamnet/`, browser version), which already knows hundreds of everyday sounds.
+- **Our part:** a small final layer (`model_v1.json`) trained on about 200 Freesound recordings plus the 8 original clips:
+  boiling in different pots and kettles, cooker whistles and steam, gas burners, frying, and everyday kitchen noise.
+  Cooking sounds were also mixed with flame and background noise.
+- The page smooths decisions over about 3 seconds and says "Not sure" when it isn't confident.
+- If YAMNet can't load, the page falls back to the basic version-0 model.
+
+**Honest test** (recordings it never saw in training): right about 57% of the time over 3-second stretches,
+and about 66% for a whole recording. Boiling is often mixed up with other cooking sounds, because online
+clips are labelled loosely. Real recordings from real kitchens are the next step.
 
 ## Retrain
 
 ```
-pip install numpy scikit-learn
-sh scripts/prepare_clips.sh
-python scripts/train.py clips48 model.json
+pip install numpy scikit-learn tensorflow tensorflow-hub
+python scripts/collect_freesound.py data          # downloads the clips listed in clips/freesound_credits.csv style
+sh scripts/prepare_clips.sh                       # converts the original 8 clips to clips48/
+python scripts/train_v1.py data clips48 model_v1.json
 ```
 
-Then replace the `const MODEL = {...}` line in `index.html` with the new `model.json` contents.
+Training clips are not stored in this repo (about 240 MB). `clips/freesound_credits.csv` lists each one with its
+author, licence (CC0 or CC BY only) and link.

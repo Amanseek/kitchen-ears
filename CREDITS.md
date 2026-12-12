@@ -12,3 +12,9 @@
 | `clips/fs_197797_boiling.mp3` | [Eau-bouillante2.wav](https://freesound.org/s/197797/) | rombart | CC0 |
 
 Freesound clips are the site's preview versions (MP3).
+
+## Version 1 training clips
+
+About 200 more Freesound recordings (CC0 or CC BY only) were used to train `model_v1.json`. Each one, with its author, licence and link, is listed in `clips/freesound_credits.csv`.
+
+YAMNet (`yamnet/`) is by Google, released under the Apache 2.0 licence.
