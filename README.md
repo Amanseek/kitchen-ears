@@ -34,6 +34,11 @@ Five kinds of sound: quiet, cooking (flame on), boiling, whistle, other sounds (
   Cooking sounds were also mixed with flame and background noise.
 - The page smooths decisions over about 3 seconds and says "Not sure" when it isn't confident.
 - If YAMNet can't load, the page falls back to the basic version-0 model.
+- **Boiling is its own check**, not a competing label: it combines our model's boiling guess with YAMNet's own
+  "Boiling" score. The screen shows "Flame on" for any lit burner and "Flame on · Boiling" when it hears boiling.
+- **Watch milk compares the pot with itself:** it learns the pot's sound in the first 10 seconds, then gives an
+  orange "Milk will boil soon" warning when the sound and boiling signals start rising, and a red "Milk is boiling"
+  alarm when the boiling signals stay clearly high for 3 seconds. Whistles don't set it off.
 
 **Honest test** (recordings it never saw in training): right about 57% of the time over 3-second stretches,
 and about 66% for a whole recording. Boiling is often mixed up with other cooking sounds, because online

@@ -210,10 +210,22 @@ function headProbs(e) {
 }
 function avgProbs(list) { const o = {}; for (const c of HEAD.classes) o[c] = list.reduce((a, p) => a + p[c], 0) / list.length; return o; }
 function topOf(pr) { let k = 0; HEAD.classes.forEach((c, i) => { if (pr[c] > pr[HEAD.classes[k]]) k = i; }); return { key: HEAD.classes[k], name: HEAD.names[k], p: pr[HEAD.classes[k]] }; }
+const Y_BOIL = 450;
 async function embed(wave) {
-  const t = tf.tensor1d(wave), e = YAM.execute(t, 'Identity_1'), d = await e.data(), n = e.shape[0];
-  t.dispose(); e.dispose();
-  const out = []; for (let i = 0; i < n; i++) out.push(d.subarray(i * 1024, (i + 1) * 1024)); return out;
+  const t = tf.tensor1d(wave), [s, e] = YAM.execute(t, ['Identity', 'Identity_1']), d = await e.data(), sd = await s.data(), n = e.shape[0];
+  t.dispose(); e.dispose(); s.dispose();
+  const emb = [], boil = [];
+  for (let i = 0; i < n; i++) { emb.push(d.subarray(i * 1024, (i + 1) * 1024)); boil.push(sd[i * 521 + Y_BOIL]); }
+  return { emb, boil };
+}
+// one number for "how much this sounds like boiling": our model + YAMNet's own boiling score
+const boilSig = ex => ex.smooth.boiling + 5 * ex.yb;
+const SHOW = { quiet: 'Quiet', cooking: 'Flame on', boiling: 'Flame on', whistle: 'Whistle', other: 'Other sounds' };
+function hearsText(ex) {
+  const t = topOf(ex.smooth), boilingNow = ex.smooth.boiling > 0.5 || ex.yb > 0.08;
+  if (t.p <= 0.55 && !boilingNow) return 'Not sure';
+  const flame = t.key === 'cooking' || t.key === 'boiling' || boilingNow;
+  return flame ? (boilingNow ? 'Flame on · Boiling' : 'Flame on') : SHOW[t.key] + (t.p > 0.8 ? '' : ' (maybe)');
 }
 async function loadYam() {
   const st = $('model-state');
@@ -227,6 +239,7 @@ async function loadYam() {
   } catch (err) { YAM = null; st.textContent = 'Using the basic sound model (the better one could not load).'; }
 }
 
+const MILK = [{ soon: 2.2, boil: 3.5 }, { soon: 1.8, boil: 3 }, { soon: 1.4, boil: 2.2 }];
 const SENS = [{ w: 20, m: 16, b: 10 }, { w: 15, m: 12, b: 8 }, { w: 10, m: 8, b: 6 }];
 function makeDetector() {
   return { t: 0, base: null, wOn: 0, wOff: 99, armed: true, whistles: [], bOn: 0, burnerSec: 0, burner: false,
@@ -256,13 +269,29 @@ function step(d, f, sens, p, rate) {
   if (d.burner) d.burnerSec += HOP_S; else if (was) d.burnerSec = 0;
   // milk: sound slowly gets louder as it heats
   if (d.milk) {
-    const m = d.milk; m.n++;
-    if (m.n <= 50) { m.start = m.n === 1 ? f.mid : m.start + (f.mid - m.start) / m.n; m.smooth = m.start; }
-    else { m.smooth += 0.05 * (f.mid - m.smooth); m.rise = m.smooth - m.start; m.level = Math.max(0, Math.min(1, m.rise / S.m));
-      d.hot = !ex && pr && pr.heating > 0.6 ? d.hot + HOP_S : 0;
-      d.boil = (ex ? ex.smooth.boiling > 0.6 : pr && pr.boiling > 0.6) ? d.boil + HOP_S : 0;
-      if (d.hot >= 3) m.level = Math.max(m.level, 0.8);
-      if (!m.done && (m.level >= 1 || d.boil >= 2)) { m.done = true; m.at = d.t; m.why = d.boil >= 2 ? 'boiling' : 'rising'; ev.push('milk'); } }
+    const m = d.milk, R = MILK[sens]; m.n++;
+    const sig = ex ? boilSig(ex) : null;
+    if (m.n <= 100) {  // first 10 seconds: learn how this pot sounds now
+      m.start = m.n === 1 ? f.mid : m.start + (f.mid - m.start) / m.n; m.smooth = m.start;
+      if (sig !== null) { m.sn = (m.sn || 0) + 1; m.sigStart = (m.sigStart || 0) + (sig - (m.sigStart || 0)) / m.sn; }
+    } else {
+      m.smooth += 0.05 * (f.mid - m.smooth); m.rise = m.smooth - m.start;
+      const loud = Math.max(0, Math.min(1, m.rise / S.m));
+      if (sig !== null && m.sn) {
+        const b0 = m.sigStart, soon = sig >= b0 * R.soon && sig - b0 >= 0.05, boil = sig >= Math.max(b0 * R.boil, b0 + 0.15);
+        m.soonT = soon && loud >= 0.4 ? (m.soonT || 0) + HOP_S : 0;
+        m.boilT = boil ? (m.boilT || 0) + HOP_S : 0;
+        if (loudHigh || ex.smooth.whistle > 0.3) m.wLast = d.t;
+        if (d.t - (m.wLast || -99) < 6) { m.soonT = 0; m.boilT = 0; }  // a whistle is not milk boiling
+        m.level = Math.max(loud, Math.min(1, (sig - b0) / Math.max(b0 * (R.boil - 1), 0.15)));
+        if (!m.soonDone && (m.soonT >= 3 || (loud >= 1 && d.t - (m.wLast || -99) >= 6))) { m.soonDone = true; m.soonAt = d.t; ev.push('milk-soon'); }
+        if (!m.done && m.boilT >= 3) { m.done = true; m.at = d.t; m.why = 'boiling'; ev.push('milk'); }
+      } else {  // basic model: loudness only
+        d.boil = pr && pr.boiling > 0.6 ? d.boil + HOP_S : 0;
+        m.level = loud;
+        if (!m.done && (loud >= 1 || d.boil >= 2)) { m.done = true; m.at = d.t; m.why = d.boil >= 2 ? 'boiling' : 'rising'; ev.push('milk'); }
+      }
+    }
   }
   // quiet level drifts slowly, only while things are calm
   if (!loudHigh) for (const k of ['low', 'mid', 'high']) if (f[k] < d.base[k] + 3) d.base[k] += 0.01 * (f[k] - d.base[k]);
@@ -320,9 +349,9 @@ async function yTick() {
   yBusy = true;
   try {
     const w = new Float32Array(Y_WIN); for (let i = 0; i < Y_WIN; i++) w[i] = yRing[(yPos + i) % Y_WIN];
-    const e = await embed(w), raw = headProbs(e[0]);
-    yRecent.push(raw); if (yRecent.length > 6) yRecent.shift();
-    if (det) det.ext = { raw, smooth: avgProbs(yRecent) };
+    const r = await embed(w), raw = headProbs(r.emb[0]);
+    yRecent.push({ p: raw, yb: r.boil[0] }); if (yRecent.length > 6) yRecent.shift();
+    if (det) det.ext = { raw, smooth: avgProbs(yRecent.map(x => x.p)), yb: yRecent.reduce((a, x) => a + x.yb, 0) / yRecent.length };
   } catch (err) {}
   yBusy = false;
 }
@@ -367,16 +396,18 @@ function tick() {
   g.drawImage(cv, -2, 0); column(cv, p, sr, cv.width - 2, 2);
   if (!listening) return;
   const ev = step(det, f, +$('sens').value, p, sr);
-  if (det.ext) { const t = topOf(det.ext.smooth); $('hears').textContent = t.p > 0.55 ? `${t.name}${t.p > 0.8 ? '' : ' (maybe)'}` : 'Not sure'; }
+  if (det.ext) $('hears').textContent = hearsText(det.ext);
   else if (det.probs) { const t = topSound(det.probs); $('hears').textContent = t.p > 0.5 ? `${t.name}${t.p > 0.8 ? '' : ' (maybe)'}` : 'Not sure'; }
   $('w-count').textContent = det.whistles.length;
   $('b-state').textContent = det.burner ? `On, ${Math.floor(det.burnerSec / 60)} min` : 'Off';
-  if (det.milk) { $('m-bar').style.width = Math.round((det.milk.level || 0) * 100) + '%'; if (!det.milk.done) $('m-text').textContent = det.milk.n <= 50 ? 'Learning the starting sound…' : det.milk.level > 0.6 ? 'Getting hot. Stay close.' : 'Heating up.'; }
+  if (det.milk) { $('m-bar').style.width = Math.round((det.milk.level || 0) * 100) + '%'; if (!det.milk.done) $('m-text').textContent = det.milk.n <= 100 ? 'Learning how this pot sounds…' : det.milk.soonDone ? 'About to boil. Stay close.' : det.milk.level > 0.6 ? 'Getting hot.' : 'Heating up.'; }
   if (ev.includes('whistle')) { beep(1); if (det.whistles.length >= wTarget) ring3('bad', `${det.whistles.length} whistles done`, 'Turn off the cooker.'); }
+  if (ev.includes('milk-soon')) { say('warn', 'Milk will boil soon', 'Stay close to the stove.'); beep(1); }
   if (ev.includes('milk')) { const b = det.milk.why === 'boiling'; $('m-text').textContent = b ? 'Milk is boiling.' : 'Milk is about to boil.'; ring3(b ? 'bad' : 'warn', b ? 'Milk is boiling' : 'Milk is about to boil', 'Turn the flame down now.'); }
   if (det.burner && !warnedBurner && det.burnerSec >= +$('b-limit').value * 60) { warnedBurner = true; ring3('bad', `Burner on for ${$('b-limit').value} minutes`, 'Check the stove.'); }
   if (!det.burner) warnedBurner = false;
-  if (!alarm && $('ack').hidden) say('calm', 'Listening', det.burner ? 'Flame sound heard.' : 'All quiet for now.');
+  const soonNow = det.milk && det.milk.soonDone && !det.milk.done;
+  if (!alarm && $('ack').hidden && !soonNow) say('calm', 'Listening', det.burner ? 'Flame is on.' : 'All quiet for now.');
 }
 $('go').addEventListener('click', async () => {
   if (listening) { listening = false; $('go').textContent = 'Start listening'; say('calm', 'Stopped', 'Tap start to listen again.'); return; }
@@ -489,11 +520,11 @@ async function fileProbs(ab) {
   for (let a = 0; a < wave.length; a += CH - Y_WIN) {
     const part = wave.subarray(a, Math.min(wave.length, a + CH));
     if (part.length < Y_WIN) break;
-    const e = await embed(part), skip = a === 0 ? 0 : Math.round((Y_WIN / Y_SR) / Y_HOP);
-    e.slice(skip).forEach(v => out.push(headProbs(v)));
+    const r = await embed(part), skip = a === 0 ? 0 : Math.round((Y_WIN / Y_SR) / Y_HOP);
+    r.emb.forEach((v, i) => { if (i >= skip) out.push({ p: headProbs(v), yb: r.boil[i] }); });
     if (a + CH >= wave.length) break;
   }
-  return out.map((raw, i) => ({ raw, smooth: avgProbs(out.slice(Math.max(0, i - 5), i + 1)) }));
+  return out.map((o, i) => { const w = out.slice(Math.max(0, i - 5), i + 1); return { raw: o.p, smooth: avgProbs(w.map(x => x.p)), yb: w.reduce((a, x) => a + x.yb, 0) / w.length }; });
 }
 function analyse(ab, sens, ext) {
   const rate = ab.sampleRate, len = ab.length, ch = ab.numberOfChannels, mono = new Float32Array(len);
@@ -517,10 +548,12 @@ function show(r, name) {
   add(`${name} · ${mmss(r.secs)} long`, 'muted');
   add(r.whistles.length ? `Whistles found: ${r.whistles.length}, at ${r.whistles.map(mmss).join(', ')}` : 'No whistles found.');
   add(r.burner >= 5 ? `Flame sound heard for about ${r.burner < 60 ? Math.round(r.burner) + ' seconds' : Math.round(r.burner / 60) + ' min'}.` : 'No steady flame sound found.');
-  add(r.milk && r.milk.done ? `${r.milk.why === 'boiling' ? 'Boiling heard' : 'Sound got much louder'} at ${mmss(r.milk.at)}. If this is milk, that is when it would warn you.` : 'The sound did not get steadily louder.');
+  if (r.milk && r.milk.soonAt) add(`"Will boil soon" warning at ${mmss(r.milk.soonAt)}.`);
+  add(r.milk && r.milk.done ? `${r.milk.why === 'boiling' ? '"Boiling now" alarm' : 'Sound got much louder'} at ${mmss(r.milk.at)}.` : 'No boiling alarm in this file.');
   const tot = Object.values(r.heard).reduce((a, b) => a + b, 0);
-  const M = r.better ? HEAD : MODEL;
-  if (tot) add('The page mostly heard: ' + M.classes.map((c, k) => [M.names[k], (r.heard[c] || 0) / tot]).filter(x => x[1] >= 0.1).sort((a, b) => b[1] - a[1]).map(x => `${x[0]} (${x[1] >= 0.5 ? 'most of the time' : 'some of the time'})`).join(', ') + '.');
+  const M = r.better ? HEAD : MODEL, agg = {};
+  M.classes.forEach((c, k) => { const n = r.better ? SHOW[c] : M.names[k]; agg[n] = (agg[n] || 0) + (r.heard[c] || 0) / (tot || 1); });
+  if (tot) add('The page mostly heard: ' + Object.entries(agg).filter(x => x[1] >= 0.1).sort((a, b) => b[1] - a[1]).map(x => `${x[0]} (${x[1] >= 0.5 ? 'most of the time' : 'some of the time'})`).join(', ') + '.');
 }
 
 window.addEventListener('resize', () => { if (!$('p-listen').hidden && !listening) fit($('g-live')); });
