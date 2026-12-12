@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kitchen Ears</title>
+<meta name="claude:search" content="Kitchen Ears is a phone test page that listens to a gas-stove kitchen through the microphone. It shows a live sound graph, counts pressure cooker whistles, warns when milk is about to boil and times how long a burner has been on. It can also record labelled sound clips and check a saved recording.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;700&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fbf6ee,#15120e);--card:light-dark(#ffffff,#221d17);--ink:light-dark(#1d1710,#f3ece2);--soft:light-dark(#6b5f52,#b9ad9f);--line:light-dark(#e6dccd,#3a3228);--saf:#e8891c;--saf-ink:light-dark(#8a4a06,#ffc27a);--saf-bg:light-dark(#fdebd2,#3a2810);--red:light-dark(#b3261e,#ff8a80);--red-bg:light-dark(#fde2df,#3d1816);--grn:light-dark(#2e6b1f,#9fd98a);--grn-bg:light-dark(#e3f2dc,#1b2e15);--blue:#2f6fe4}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:"Baloo 2",system-ui,sans-serif;font-weight:700;line-height:1.05;margin:0}
+button,select,input{font:inherit;color:inherit}
+button{min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);padding:8px 14px;cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--saf);outline-offset:2px}
+.main{background:var(--saf);border-color:var(--saf);color:#1d1205;font-weight:500}
+.wrap{max-width:560px;margin:0 auto;padding:16px 16px 40px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:12px}
+.muted{color:var(--soft);font-size:14px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header h1{font-size:34px}
+#mic{font-size:14px;color:var(--soft)}
+.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:12px}
+.tabs button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+</style>
+<header><h1>Kitchen Ears</h1><span id="mic">Microphone off</span></header>
+<p class="muted" style="margin:4px 0 0">Test version. Sound stays on this phone.</p>
+<div class="tabs" role="tablist">
+<button role="tab" aria-selected="true" data-tab="listen" id="t-listen">Listen</button>
+<button role="tab" aria-selected="false" data-tab="record" id="t-record">Record</button>
+<button role="tab" aria-selected="false" data-tab="file" id="t-file">Check a file</button>
+</div>
+
+<style>
+.graph{width:100%;height:150px;display:block;border-radius:12px;background:#120e0a}
+.alert{border-radius:16px;padding:16px;margin-top:12px}
+.alert b{display:block;font-family:"Baloo 2",system-ui,sans-serif;font-size:26px;line-height:1.1}
+.a-calm{background:var(--grn-bg);color:var(--grn)}
+.a-warn{background:var(--saf-bg);color:var(--saf-ink)}
+.a-bad{background:var(--red-bg);color:var(--red)}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+.tile .big{font-size:28px;font-weight:500;line-height:1.1}
+.bar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin-top:8px}
+.bar i{display:block;height:100%;width:0;background:var(--saf)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.step{display:flex;align-items:center;gap:6px}
+.step button{width:44px;padding:0}
+</style>
+<section id="p-listen">
+<div class="card" style="padding:10px">
+<canvas id="g-live" class="graph" aria-label="Live sound graph: low sounds at the bottom, high sounds at the top"></canvas>
+<p class="muted" style="margin:6px 4px 0">Bright at the top = high sounds like whistles. Bright at the bottom = low sounds like the flame.</p>
+<p style="margin:8px 4px 0">The page hears: <b id="hears">nothing yet</b></p>
+</div>
+<div id="status" class="alert a-calm" role="status"><b id="s-big">Tap start to begin</b><span id="s-small">Put the phone near the stove, away from heat.</span></div>
+<button id="ack" hidden style="width:100%;margin-top:8px">OK, got it</button>
+<div class="tiles">
+<div class="tile"><div class="muted">Cooker whistles</div><div class="big" id="w-count">0</div>
+<div class="step" style="margin-top:6px"><button id="w-minus" aria-label="Fewer whistles">−</button><span>Alert at <b id="w-target">3</b></span><button id="w-plus" aria-label="More whistles">+</button></div></div>
+<div class="tile"><div class="muted">Burner</div><div class="big" id="b-state">Off</div>
+<label class="muted" style="display:block;margin-top:6px">Alert after <select id="b-limit"><option value="20">20 min</option><option value="40" selected>40 min</option><option value="60">60 min</option></select></label></div>
+</div>
+<div class="card">
+<div class="row"><div><b>Watch milk</b><div class="muted">Tap when you put milk on the flame.</div></div><button id="m-btn">Watch milk</button></div>
+<div class="bar" aria-hidden="true"><i id="m-bar"></i></div>
+<div class="muted" id="m-text" style="margin-top:6px">Not watching milk.</div>
+</div>
+<div class="card row">
+<label>How sensitive <select id="sens"><option value="0">Less</option><option value="1" selected>Normal</option><option value="2">More</option></select></label>
+<button id="w-reset">Reset count</button>
+</div>
+<button id="go" class="main" style="width:100%;margin-top:12px">Start listening</button>
+<p class="muted">Early version. The sound model learned from only 8 clips found online, so it will make mistakes in your kitchen. Your own recordings will make it better. Start the page before you light the stove.</p>
+</section>
+
+<style>
+.labels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+.labels button[aria-pressed=true]{background:var(--saf-bg);border-color:var(--saf);color:var(--saf-ink);font-weight:500}
+#r-go.on{background:var(--red-bg);border-color:var(--red);color:var(--red);font-weight:500}
+.clips{list-style:none;padding:0;margin:8px 0 0}
+.clips li{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:10px 0;border-top:1px solid var(--line);flex-wrap:wrap}
+.clips a{color:var(--saf-ink);font-weight:500}
+</style>
+<section id="p-record" hidden>
+<div class="card">
+<b>What are you recording?</b>
+<div class="labels" id="labels">
+<button aria-pressed="true" data-l="milk">Milk heating</button>
+<button aria-pressed="false" data-l="cooker">Cooker</button>
+<button aria-pressed="false" data-l="burner">Burner only</button>
+<button aria-pressed="false" data-l="noise">Kitchen noise</button>
+</div>
+</div>
+<div class="card">
+<div class="row"><span class="muted">Time</span><b id="r-time">0:00</b></div>
+<button id="r-go" class="main" style="width:100%;margin-top:10px">Start recording</button>
+<div class="labels">
+<button id="r-rise" disabled>Milk starts rising</button>
+<button id="r-whistle" disabled>Whistle now</button>
+</div>
+<div class="muted" id="r-marks" style="margin-top:8px">Tap the buttons above at the exact moment it happens.</div>
+</div>
+<div class="card">
+<b>Saved clips</b>
+<ul class="clips" id="clips"><li class="muted">Nothing saved yet.</li></ul>
+<p class="muted">Each clip saves as a .wav file to your phone, with its label in the name. Copy the details into your recording log.</p>
+</div>
+</section>
+
+<section id="p-file" hidden>
+<div class="card">
+<b>Check a saved recording</b>
+<p class="muted">Pick a sound file from your phone. The page looks for whistles, flame sound and milk getting hot.</p>
+<input type="file" id="f-in" accept="audio/*" style="width:100%">
+</div>
+<div class="card" style="padding:10px">
+<canvas id="g-file" class="graph" aria-label="Sound graph of the chosen file"></canvas>
+</div>
+<div class="card" id="f-out"><span class="muted">No file checked yet.</span></div>
+</section>
+</div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const N = 2048, HOP_S = 0.1, MAXF = 8000;
+
+// --- FFT (radix-2) ---
+const win = new Float32Array(N).map((_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1)));
+const re = new Float32Array(N), im = new Float32Array(N);
+const rev = new Uint32Array(N);
+for (let i = 0, b = Math.log2(N); i < N; i++) { let r = 0; for (let k = 0; k < b; k++) r |= ((i >> k) & 1) << (b - 1 - k); rev[i] = r; }
+function power(x) {
+  for (let i = 0; i < N; i++) { re[rev[i]] = x[i] * win[i]; im[rev[i]] = 0; }
+  for (let s = 2; s <= N; s *= 2) {
+    const h = s / 2, a = -2 * Math.PI / s;
+    for (let k = 0; k < h; k++) {
+      const c = Math.cos(a * k), d = Math.sin(a * k);
+      for (let j = k; j < N; j += s) {
+        const tr = c * re[j + h] - d * im[j + h], ti = c * im[j + h] + d * re[j + h];
+        re[j + h] = re[j] - tr; im[j + h] = im[j] - ti; re[j] += tr; im[j] += ti;
+      }
+    }
+  }
+  const p = new Float32Array(N / 2);
+  for (let i = 0; i < N / 2; i++) p[i] = (re[i] * re[i] + im[i] * im[i]) / N;
+  return p;
+}
+const db = v => 10 * Math.log10(v + 1e-12);
+function band(p, sr, lo, hi) {
+  const bw = sr / N; let s = 0;
+  for (let i = Math.max(1, Math.floor(lo / bw)); i <= Math.min(p.length - 1, Math.ceil(hi / bw)); i++) s += p[i];
+  return db(s);
+}
+function features(p, sr) {
+  const bw = sr / N; let pk = 0, sum = 0, n = 0;
+  for (let i = Math.floor(1000 / bw); i <= Math.ceil(6000 / bw); i++) { sum += p[i]; n++; if (p[i] > pk) pk = p[i]; }
+  return { low: band(p, sr, 60, 500), mid: band(p, sr, 300, 3000), high: band(p, sr, 2000, 8000), tone: db(pk) - db(sum / n) };
+}
+
+const MODEL = {"version":0,"classes":["quiet","flame","steam","whistle","heating","boiling"],"names":["Quiet","Flame","Cooker steam","Whistle","Getting hot","Boiling"],"edges":[100.0,114.6757428485262,131.50525997861308,150.8046337653602,172.93633402042616,198.31602569293224,227.42037565104414,260.79600516674367,299.0697562442441,342.9604646083635,393.29246046639764,451.0110506070878,517.2002726126203,593.103254633125,680.145563109322,779.9619769469066,894.4271909999159,1025.6910255183598,1176.2188028438454,1348.8376496852218,1546.7895945971297,1773.7924579079654,2034.1096776970908,2332.630383252901,2674.961219905688,3067.5316498368466,3517.7147065640556,4033.965471044184,4625.979870172967,5304.876780144139,6083.406854829269,6976.192001273628,8000.0],"mean":[5.48442,6.91213,7.4831,7.20523,6.36825,5.48691,4.9718,3.32827,2.27665,1.63708,2.66432,2.63756,1.04102,0.02135,-1.04173,-1.68363,-1.72822,-1.25917,-2.3372,-3.45385,-4.54503,-4.49436,-4.26945,-3.42479,-2.94265,-3.57191,-3.58308,-3.31352,-4.70983,-4.55813,-3.38599,-3.21556,5.42003,4.1568,4.23304,4.25675,4.27161,4.33428,3.83056,4.30759,3.84468,3.89409,3.67777,3.75868,3.61844,3.11739,3.08003,2.89619,2.95452,2.68353,2.78873,2.70527,2.57632,2.5712,2.59327,2.54048,2.58949,2.51333,2.4702,2.49469,2.51306,2.46977,2.5403,2.51572],"scale":[7.90407,7.83154,7.97807,7.95585,7.55454,7.03439,6.50227,6.03782,5.51053,4.91193,4.68556,4.74934,4.3879,4.23701,4.03297,4.2049,4.62949,3.62871,3.95347,4.58976,4.55257,5.01396,5.32471,5.60745,5.66058,6.48439,7.26213,7.26394,8.01429,8.24223,8.69728,9.68416,1.91235,1.5813,1.7524,1.79822,1.891,1.9183,1.87118,1.86885,1.9099,1.94139,1.97061,2.09653,2.10567,1.72488,1.63455,1.72265,1.57344,1.4794,1.6777,1.8652,1.93701,2.07213,2.22985,2.29991,2.42371,2.45328,2.4191,2.62888,2.76675,2.79902,3.00356,3.16995],"w1":[[-0.10418,-0.07085,0.20484,0.16404,-0.34751,-0.07339,0.2445,-0.06498,0.28758,-0.33719,0.32745,-0.23385,0.14125,-0.02731,-0.01405,-0.18632,-0.15737,0.4126,0.24913,0.09722,0.12622,0.08094,0.28445,-0.00251,0.04733,0.08737,-0.01621,0.1315,-0.34739,-0.02361,-0.25375,0.16536],[-0.08957,-0.17306,-0.11589,0.17007,-0.24649,-0.01609,0.42233,-0.14155,-0.03229,-0.24502,0.23967,-0.29188,0.18349,-0.08013,0.01722,-0.15235,-0.06671,0.12141,0.17255,-0.13212,0.17273,-0.23439,0.12537,-0.18534,0.27206,-0.16587,0.12126,-0.20102,-0.44627,-0.21187,-0.0018,-0.09824],[-0.07283,-0.30989,0.22205,-0.15241,-0.08135,-0.19365,0.2485,-0.14055,0.26538,0.01064,0.06591,-0.12287,-0.05037,-0.36027,-0.07886,-0.14572,-0.1277,0.10174,-0.05129,-0.01904,0.03052,-0.06807,0.26779,0.04338,0.0286,0.09621,-0.01319,-0.03887,-0.27596,-0.02012,0.03447,-0.04866],[0.12058,-0.49584,0.21245,-0.23918,-0.02922,-0.10235,0.02741,0.10742,-0.05005,0.02937,-0.12934,0.03677,-0.10182,0.01246,-0.12893,0.22765,0.0289,0.03969,0.1816,-0.12926,0.2261,0.08748,0.47662,0.357,-0.00078,-0.08846,0.23428,-0.11031,-0.01361,-0.03796,-0.10616,0.00295],[0.0186,-0.36863,0.12242,-0.01583,-0.18262,-0.11807,0.01416,-0.15544,0.16514,-0.03084,0.03523,-0.25472,0.24199,-0.18362,-0.08772,0.31478,0.06069,0.2344,-0.34212,0.18217,0.16045,0.17234,0.12299,0.31021,-0.19795,0.05813,-0.17608,-0.00115,0.0762,0.0666,0.01691,-0.11491],[-0.05259,-0.30561,0.2098,0.25328,0.22995,0.15401,-0.20629,-0.29844,0.21946,-0.36041,0.04916,-0.47483,-0.05883,-0.18232,0.1397,0.02623,-0.18441,0.30227,-0.13661,-0.24589,-0.07839,-0.09584,0.32809,-0.15609,0.2539,0.12957,0.03939,-0.0666,-0.06559,-0.01492,-0.06413,-0.01329],[-0.17941,0.00302,0.22045,0.0768,-0.15144,-0.24121,-0.22781,-0.33107,0.00848,-0.0152,-0.1165,-0.25132,-0.15882,-0.28365,0.06864,0.04608,-0.07448,0.2641,0.14165,-0.16651,0.15842,-0.21338,0.131,0.08769,-0.11003,-0.02486,0.03246,0.03124,0.00709,0.07162,-0.13538,0.24601],[-0.15892,0.16424,0.2007,-0.02203,0.09453,-0.02565,-0.10196,-0.23328,0.10581,-0.24777,-0.20559,0.12255,0.03316,-0.10617,-0.07057,0.01374,0.0809,-0.20525,0.00234,-0.2683,0.22387,-0.15711,0.3562,-0.30742,-0.09083,-0.02815,-0.08195,0.18436,0.0133,-0.04471,0.25185,-0.08481],[-0.18824,0.10627,0.38424,0.10655,-0.31356,-0.08878,-0.17521,0.42818,0.19427,0.19315,-0.11348,0.20714,-0.06887,0.16061,0.36904,0.12017,-0.20462,0.05994,-0.34586,0.061,0.42595,-0.05759,-0.14733,-0.17058,0.21797,0.11949,0.1473,-0.11993,-0.31355,-0.1309,0.28415,0.22352],[-0.06693,0.18101,0.0873,0.015,0.04386,-0.08628,0.01582,-0.06661,-0.12262,0.1808,0.10075,0.06533,0.29888,0.11621,0.01449,-0.34784,-0.09509,-0.24383,-0.29112,-0.34966,0.28743,-0.33853,0.20206,-0.39471,-0.26731,-0.24565,0.14146,-0.04686,-0.12306,0.04259,-0.0331,0.24803],[-0.19647,-0.16828,-0.11879,0.0781,-0.32651,0.13202,0.22831,0.2529,-0.09592,0.05258,-0.08475,0.36182,-0.05916,0.13545,0.25994,-0.01014,-0.13854,-0.15052,0.09885,-0.22052,-0.02096,-0.28535,-0.03238,-0.35551,0.29309,-0.2737,0.13777,0.07072,-0.17001,0.09921,0.17577,-0.06791],[-0.27604,-0.16324,-0.00099,0.23339,-0.32489,-0.09141,0.09198,0.58269,-0.15345,0.36072,0.17484,0.41518,0.44871,0.3612,0.20254,-0.01428,0.07463,-0.06538,-0.15572,-0.17346,0.12501,-0.15406,-0.45336,-0.49678,0.38526,0.30202,-0.00472,0.33126,-0.07582,-0.02863,0.43244,0.28313],[-0.03409,0.22062,0.01089,-0.33855,-0.16258,-0.04189,-0.23839,0.28952,-0.0522,0.40026,-0.17887,0.6033,0.14655,0.28021,-0.32953,-0.03882,-0.20535,0.06428,-0.62174,0.29986,0.16146,-0.21973,-0.45095,-0.30089,0.27836,-0.15685,-0.48362,0.10851,-0.43394,0.00408,0.07654,0.12614],[-0.156,-0.08544,-0.25976,0.05475,0.16671,0.40434,-0.40268,0.08488,0.13593,0.423,0.01685,-0.41564,0.12735,-0.24615,-0.3286,-0.10133,-0.24298,-0.11737,-0.18666,-0.09827,0.31416,-0.11469,-0.09863,0.29078,-0.1595,-0.02185,-0.01454,-0.27652,-0.05044,-0.14997,0.35993,0.41031],[0.13415,0.37566,-0.44669,-0.19885,0.21044,-0.3539,-0.01005,0.12945,0.15832,0.2205,0.13804,-0.15035,-0.43269,-0.17793,-0.30938,0.24697,-0.33961,-0.2733,-0.41124,0.17763,0.16056,-0.24863,0.04892,0.46201,0.01609,0.20081,-0.01225,-0.08079,0.13721,0.26011,0.45055,0.01585],[-0.38473,0.12063,-0.43907,-0.34331,-0.04231,0.16167,-0.02447,0.3472,0.23973,0.23116,0.00437,-0.2859,0.03273,-0.03343,-0.10868,-0.0939,0.06366,0.05765,-0.45902,0.29126,-0.20958,-0.15534,-0.11257,0.27729,-0.06754,0.35007,-0.02158,-0.42517,-0.22601,0.02561,0.0206,-0.097],[-0.09901,0.35901,0.24726,0.27494,-0.17126,0.22963,0.34171,0.37554,-0.03736,0.01081,-0.27876,-0.23784,-0.31258,0.02386,0.18394,0.06677,0.01791,-0.10985,-0.06879,-0.21978,0.21086,-0.10376,-0.51156,-0.12518,0.0125,-0.04401,0.34457,0.37308,-0.32694,0.22951,-0.05686,0.01624],[0.11396,-0.01702,0.23918,0.28395,-0.27872,0.16285,0.35821,-0.13521,-0.17289,0.02854,0.04385,-0.43292,-0.21876,-0.23909,0.22904,-0.00607,0.2976,-0.18408,0.60067,-0.05555,0.03459,0.29141,-0.23648,0.27912,0.14386,-0.02463,0.46862,0.02741,-0.44694,0.03001,0.07803,-0.19822],[-0.37586,0.53306,0.26979,0.55693,-0.49323,0.21785,0.37044,-0.48953,0.12115,-0.38225,0.04908,-0.58151,-0.24968,-0.02788,0.36296,0.00632,0.3105,-0.01044,0.25907,0.04932,0.0054,0.10039,-0.25978,0.07729,-0.03662,-0.25106,0.37829,-0.02846,-0.22484,0.15698,-0.34304,-0.31077],[-0.21101,0.38568,0.06573,-0.00863,-0.17451,-0.71543,0.35584,-0.43956,0.37021,-0.3704,0.49652,-0.21382,-0.15538,-0.31245,0.36168,-0.06213,0.41013,0.30985,0.4174,0.0839,-0.22455,-0.06847,-0.23554,-0.35429,0.2801,0.11798,0.37583,0.33279,-0.47511,-0.41308,-0.17075,-0.13614],[0.11709,0.56847,0.18416,-0.111,-0.3871,-0.53956,0.39495,0.03915,0.5599,-0.43781,0.59003,-0.33978,-0.19369,-0.72505,0.38406,-0.59369,0.04469,-0.15893,0.09364,0.25931,-0.08728,0.32607,-0.3706,-0.05586,0.41886,-0.21289,0.0926,-0.36253,-0.13833,-0.20424,0.03851,-0.09393],[0.03066,-0.16717,0.01877,-0.08908,0.36942,-0.42197,-0.33319,0.0671,0.53118,-0.07649,-0.08563,0.31954,-0.28964,-0.81907,-0.0175,0.31277,0.23806,-0.15609,0.00612,-0.05452,-0.14909,-0.07688,-0.18694,-0.09138,0.30194,-0.68203,-0.09378,-0.54163,0.12036,-0.68393,-0.17425,-0.2932],[-0.02605,-0.01969,-0.30003,-0.39876,-0.08134,0.6336,-0.26342,0.14858,0.66544,0.02018,-0.08714,0.25301,-0.12651,-1.00756,-0.18017,0.42789,0.12153,0.14813,-0.06366,0.30676,-0.21432,0.27197,-0.06683,0.35516,0.62767,-0.08857,-0.1203,-0.85866,0.1002,-0.76306,0.00171,0.05045],[-0.10582,0.1651,-0.31217,-0.25973,-0.13945,0.33845,-0.00736,-0.29739,-0.14348,-0.28708,0.77191,0.43562,0.16392,0.33679,-0.03141,-0.023,0.27753,-0.0125,0.00236,0.33229,-0.32543,-0.21104,-0.19743,-0.31305,0.40719,0.06891,-0.06229,0.07478,0.26322,0.69506,0.09633,-0.21469],[-0.02538,0.04915,0.06499,-0.08018,0.30592,-0.46231,0.16333,-0.34453,-0.39147,-0.32298,0.5007,0.00832,-0.23828,0.84033,0.18461,0.63178,-0.10533,-0.23953,-0.35738,0.01337,-0.14895,-0.41218,-0.1994,-0.65114,-0.08614,0.24008,0.3176,0.82665,0.10481,-0.10492,-0.4212,-0.18847],[-0.24289,-0.07434,-0.14759,-0.12683,0.45032,0.08184,0.06798,-0.29889,0.07438,-0.18795,-0.35411,0.07148,-0.23758,0.8333,-0.26138,-0.41451,-0.14148,-0.05364,-0.01399,0.11434,0.03471,-0.25664,-0.17583,-0.26284,-0.43915,0.46066,-0.15545,0.59701,0.37707,-0.64467,-0.18289,-0.32673],[-0.08475,0.00082,0.09743,-0.08345,0.57109,-0.37741,-0.16387,-0.23602,-0.07217,-0.40468,-0.39254,-0.04914,-0.1255,0.79945,0.11362,0.31257,-0.01064,-0.03317,-0.22443,0.31688,-0.38977,-0.12602,-0.03899,-0.44912,-0.3992,0.27919,-0.16837,-0.10363,0.40184,0.89219,-0.41081,-0.30102],[0.07265,-0.07949,-0.17055,-0.12525,0.59198,0.14572,-0.09569,-0.32936,0.14225,-0.12448,-0.49115,-0.06806,-0.16734,-0.3186,0.15226,0.6295,0.21042,-0.10871,0.01863,0.23969,0.20957,-0.11969,-0.01594,-0.16056,-0.50746,0.41507,0.05845,0.25293,0.34721,0.6877,-0.22976,-0.19096],[0.27825,-0.1952,-0.15195,-0.22631,0.52247,-0.11904,-0.43279,-0.25049,0.39588,0.03087,-0.30966,0.21976,-0.25684,-0.65554,0.04833,-0.34553,0.22049,-0.15525,0.04406,0.17441,-0.15832,-0.05126,0.11932,-0.12122,-0.05944,0.18829,-0.16663,0.44785,0.40162,0.77485,-0.18257,-0.36092],[0.47835,0.25992,0.0931,-0.43588,-0.17844,-0.47017,-0.05666,0.14619,-0.40766,0.07113,-0.11963,0.44278,-0.24969,-0.36273,-0.35188,-0.00851,-0.0344,0.01285,0.49017,-0.06299,-0.03146,0.52058,-0.0188,0.59267,-0.38537,-0.36841,-0.34545,-0.36964,0.1808,-0.46188,0.46713,0.05428],[0.0959,0.20777,-0.30971,-0.16233,-0.08005,-0.04745,-0.13811,0.33386,-0.54784,0.49694,-0.0078,0.07706,0.12275,0.16063,0.12769,-0.20482,0.03208,-0.1055,0.17761,0.00188,0.22195,0.40616,0.00193,0.32175,-0.06263,-0.1224,0.06693,0.10268,0.04277,-0.17061,-0.04453,-0.18536],[0.18906,0.1116,-0.04185,-0.34907,-0.15349,0.3987,-0.29524,0.50004,-0.45021,0.28629,-0.43101,0.45094,-0.33902,0.38637,-0.13799,-0.36689,-0.13965,0.18754,0.48434,-0.35216,-0.07309,0.36109,-0.45268,0.47108,-0.42814,-0.43816,-0.02683,0.00851,0.05179,-0.21485,0.74651,0.19222],[0.19332,0.07431,0.20098,0.05764,0.11198,-0.11771,0.01672,-0.08707,0.05061,0.17289,-0.01621,-0.0976,0.02305,-0.00249,-0.03942,-0.04803,-0.09279,-0.12354,-0.02188,-0.02289,-0.08916,-0.02513,-0.05718,0.12619,-0.11678,0.0986,-0.00628,-0.05717,0.02727,-0.0575,-0.05987,0.0502],[-0.11531,0.19331,0.22996,0.10002,-0.1695,-0.26656,0.02809,-0.09068,-0.05267,-0.15598,-0.1992,0.16098,0.31382,-0.08224,-0.07291,0.10161,-0.19695,-0.24477,0.0285,-0.30283,-0.06114,0.1363,-0.01879,-0.08805,0.01131,0.09128,-0.12737,0.20369,-0.04796,0.11023,-0.03908,0.18206],[0.20285,0.07888,0.08957,-0.17913,-0.00861,-0.11134,-0.21899,-0.13784,0.00153,0.20322,0.12716,-0.1648,0.04851,0.0284,-0.2596,0.07541,0.10579,0.05465,-0.18147,-0.14185,0.04617,-0.06112,-0.00344,-0.10692,-0.02494,-0.04553,-0.20802,-0.18105,-0.0437,-0.08623,0.29208,0.19528],[0.11436,0.14093,0.27939,-0.18048,0.01518,0.04969,0.14116,-0.07724,-0.07658,0.05464,-0.20837,-0.31556,0.30468,-0.04858,-0.09141,-0.04489,0.08996,0.05492,-0.14852,0.04909,-0.153,-0.00492,-0.08098,0.08984,-0.19215,0.08004,-0.21715,0.00953,0.00775,0.05163,-0.20018,0.07955],[-0.09842,0.02927,0.17734,0.20337,-0.14097,0.05721,-0.2276,-0.08378,-0.0634,-0.17182,-0.00558,0.03293,-0.14224,-0.0271,-0.08838,0.02189,0.02735,0.19171,-0.25371,-0.11611,0.02606,0.08865,0.12971,0.03804,-0.1009,0.04866,0.07539,-0.12905,0.00103,0.12739,0.02892,-0.01722],[-0.1863,0.08506,0.1291,0.04139,0.07217,-0.10697,0.1453,-0.04806,-0.01293,-0.09866,0.06532,-0.04868,0.13017,-0.06241,-0.20663,0.00688,-0.1755,0.22456,0.12303,0.11262,0.05615,-0.09177,-0.01744,0.06177,-0.15711,0.23031,-0.31044,0.13157,0.08464,-0.15396,-0.0758,0.02428],[-0.01968,-0.25167,0.05927,-0.04968,0.02254,-0.04866,0.00796,-0.30827,0.18334,-0.1012,-0.04853,0.21911,-0.12616,-0.05514,-0.33606,-0.1272,-0.29469,0.09397,-0.15616,-0.13395,0.00273,0.06365,-0.01252,-0.05859,-0.24674,-0.12353,-0.00626,-0.11245,0.23437,-0.05423,-0.01515,0.04441],[0.15536,-0.07813,0.13784,-0.03509,-0.07785,0.00502,-0.16635,-0.17802,0.05468,0.14334,0.09177,0.11818,-0.071,0.09274,-0.18138,0.05601,0.07478,0.24052,0.04011,-0.05424,0.15976,-0.01772,0.08015,-0.1661,-0.00929,0.10878,-0.07646,0.12135,0.04891,-0.01163,0.18261,0.0957],[0.04217,0.17669,-0.27395,-0.24424,-0.21671,-0.06885,-0.28561,-0.2049,-0.10732,-0.12689,0.02559,0.22101,0.17422,-0.12578,-0.3377,0.11188,-0.01712,-0.14928,0.27223,-0.23229,0.11759,-0.05293,0.00647,0.18759,0.00189,0.22692,-0.05655,-0.17961,0.17313,0.00029,0.03575,-0.23557],[0.19418,-0.10065,0.18626,0.12692,0.08839,0.01047,-0.02801,-0.1088,0.07734,-0.32222,-0.21237,-0.07946,0.18919,0.05786,0.05557,-0.16446,-0.29143,0.1766,-0.01861,-0.07109,0.22636,0.12632,0.14854,0.04185,-0.0278,0.00107,-0.23917,-0.1586,0.12,0.0119,-0.1832,0.19054],[0.16961,0.15579,-0.09318,-0.00172,-0.15927,0.06297,-0.21345,-0.17161,-0.12151,0.1746,0.00045,-0.18717,-0.15813,0.01161,0.1575,0.08376,0.04548,0.00429,-0.06309,-0.14604,0.05996,0.05448,0.00992,-0.12137,-0.00775,0.08288,0.15616,0.18046,0.1959,-0.14047,-0.18996,0.15509],[-0.16463,-0.03,-0.04614,-0.06743,-0.12723,-0.3086,0.0625,-0.10523,0.0722,0.01514,0.02268,-0.09581,-0.15602,-0.09554,0.00392,0.00082,-0.13129,0.15433,0.39424,-0.19701,0.13433,0.20514,0.06975,0.14282,-0.12388,-0.09887,0.02109,0.07138,0.17452,0.1143,-0.38496,-0.20435],[0.17999,-0.01081,-0.13967,0.07976,-0.03722,-0.26645,-0.23736,-0.1686,-0.05141,-0.13235,-0.18839,0.08973,-0.19144,-0.12072,-0.28066,-0.09486,-0.19746,-0.1505,0.02532,0.05952,0.02146,0.11521,-0.03538,-0.16447,-0.12355,-0.00296,-0.02553,0.01113,-0.09529,0.07658,0.00693,0.13696],[-0.07946,-0.22797,-0.1191,0.06521,-0.25131,-0.22357,0.02097,0.26924,-0.09173,0.13915,-0.01212,0.12479,0.1882,0.1377,-0.32076,0.09724,-0.09444,0.01895,0.02855,-0.27752,0.21645,0.10226,0.00012,0.19119,-0.02197,0.14137,-0.24174,-0.17811,-0.10096,0.04903,-0.19314,0.08314],[-0.05223,0.14801,-0.09432,-0.00844,-0.20187,-0.18633,-0.11521,0.14102,-0.01552,-0.20336,-0.26497,0.29596,0.12422,0.02054,-0.15399,0.08519,-0.16996,-0.08253,-0.16361,-0.0569,-0.07585,0.14453,0.07789,-0.15813,-0.17118,-0.15931,-0.3425,-0.1467,-0.07385,0.13673,-0.24381,0.05827],[0.12018,0.13237,0.13577,0.02905,0.04518,0.07195,-0.33791,-0.2585,-0.00309,0.03618,0.17234,-0.01942,0.1186,0.02068,-0.16048,0.13292,-0.01675,0.13302,0.00372,-0.08016,0.13734,0.17735,-0.21118,-0.06515,-0.0387,0.09086,-0.24488,0.03096,0.07333,-0.2142,-0.03508,0.12964],[0.14105,0.12201,0.17585,-0.04616,-0.16355,0.23558,-0.24857,-0.19009,-0.05469,-0.12084,0.06828,0.05169,-0.05815,0.10327,0.2764,0.01439,0.15643,-0.12281,-0.01034,-0.00875,-0.22018,-0.08939,-0.01575,0.14863,-0.04535,-0.03746,-0.04928,0.03632,-0.05136,-0.09488,-0.33019,-0.09528],[-0.17653,-0.03791,0.0749,0.15808,-0.23632,0.01595,-0.06868,-0.25707,-0.12179,-0.01984,0.02777,0.13121,0.13292,0.04936,0.27159,0.05636,0.19285,-0.05537,0.27135,-0.40395,0.25369,-0.26043,-0.07412,-0.08607,-0.13885,-0.17236,-0.01347,0.16391,-0.16079,-0.02972,-0.01494,-0.15894],[0.18624,-0.07119,-0.02349,0.28798,0.02994,-0.09492,0.16887,-0.24201,-0.21631,0.08393,0.00182,-0.0142,-0.04148,-0.09784,0.20629,0.04664,0.2126,-0.27186,0.09623,-0.3899,-0.13888,-0.07387,-0.08252,-0.07298,-0.16395,0.07076,0.40951,0.1449,0.04754,0.03885,-0.29821,0.19863],[-0.41666,-0.26354,-0.05071,0.00106,-0.068,-0.28993,0.05992,-0.13566,-0.16784,-0.20333,-0.08352,-0.06508,0.17354,-0.03774,0.21953,-0.23314,0.11922,-0.25385,-0.02335,-0.31029,-0.12485,-0.02075,0.04683,-0.15775,0.05688,-0.09559,0.22254,0.17216,-0.01222,0.10394,-0.26325,-0.00295],[-0.26684,-0.25299,0.01732,0.13681,-0.11969,-0.35401,-0.13875,-0.03713,-0.0331,-0.16083,0.06204,0.28958,0.08391,-0.2242,-0.19223,0.18068,0.05581,0.0452,0.1539,-0.37426,-0.09137,-0.31218,-0.22938,-0.08404,-0.0455,-0.11422,0.34012,-0.1154,0.36151,-0.1472,-0.44496,0.13765],[-0.39895,0.0713,-0.03651,0.10798,0.05399,0.25581,0.05307,-0.09171,-0.05615,-0.03318,-0.09918,-0.1546,-0.10427,-0.00149,-0.10437,-0.0644,-0.29148,0.03701,-0.093,-0.35122,-0.07488,0.1428,-0.18001,0.13092,0.07781,0.16205,-0.11918,-0.14576,0.04332,-0.17996,-0.26796,-0.11418],[-0.4006,-0.10181,-0.16687,-0.07308,-0.21213,-0.22136,-0.20747,-0.01605,-0.03141,0.1304,0.08568,-0.13808,0.06468,0.08453,-0.16152,0.10789,0.10705,0.0375,-0.13155,-0.45506,-0.06882,-0.17784,-0.04803,0.02724,-0.006,-0.3445,-0.08836,-0.11337,0.15017,0.25516,-0.22419,0.22218],[-0.50826,0.06576,-0.09894,0.09907,-0.16697,0.32932,-0.19947,0.23136,-0.08106,-0.07814,-0.11183,0.01951,0.01717,0.1936,-0.21887,0.18187,-0.08373,-0.21907,-0.15901,-0.0077,0.21849,-0.17486,-0.01379,-0.30926,-0.11192,-0.21216,0.00508,-0.10316,0.20125,-0.15799,-0.14652,0.14896],[-0.75459,-0.00182,0.17305,0.23087,0.21235,-0.01199,-0.08449,-0.02046,0.02514,-0.25732,0.15644,-0.30704,-0.18033,0.17785,-0.05753,-0.03222,-0.06866,0.05677,-0.22976,-0.07171,0.34417,-0.10952,0.05243,-0.16565,-0.0833,-0.1498,0.1214,0.31987,0.09733,0.19533,-0.48104,0.25773],[-0.27055,0.06685,0.22006,0.03581,-0.10272,0.04101,-0.44639,0.17407,-0.2407,0.10672,-0.01729,-0.10467,0.05327,0.19826,0.06829,0.09214,0.00689,0.12435,-0.32828,-0.31259,0.17404,-0.12092,-0.17128,-0.03564,-0.3139,0.17041,-0.10018,-0.00134,-0.0966,0.08051,0.00186,-0.05721],[-0.4188,-0.12567,0.27832,-0.17259,0.19175,-0.04955,-0.32769,0.17365,-0.2356,-0.13815,-0.26553,0.24514,0.25329,0.27672,0.09303,0.22079,-0.15594,-0.27006,-0.20218,-0.17375,-0.15596,-0.41381,-0.04538,-0.22629,-0.0679,0.00661,-0.11385,-0.03805,0.18077,-0.07859,-0.31442,0.29369],[-0.48304,0.02991,0.26482,0.08259,0.04501,0.04721,-0.24606,0.09853,0.11339,0.01303,-0.36555,0.07095,0.20913,0.17776,0.05826,-0.06692,-0.03786,0.00763,0.1719,-0.14751,0.275,-0.0728,-0.21633,-0.08861,-0.17638,-0.24838,0.02484,-0.06262,-0.05978,0.14525,-0.21891,-0.07568],[-0.49185,0.00797,-0.01733,-0.20782,-0.05391,-0.05848,-0.27605,0.26415,0.11236,-0.07972,-0.2849,-0.22344,0.01648,0.17806,-0.09505,0.31042,-0.28954,-0.11623,0.16187,-0.43783,0.15262,0.12528,-0.11951,0.1176,-0.0131,-0.32509,-0.15139,-0.2497,-0.09521,0.11205,-0.0302,0.2362],[-0.13184,-0.03351,-0.05424,0.20381,-0.11735,0.34481,-0.29371,0.02398,-0.37456,0.16489,-0.09949,-0.09285,0.09282,-0.27284,-0.12854,-0.39591,0.19841,-0.20135,0.46098,-0.45021,0.0825,-0.17869,-0.14896,0.14954,-0.29227,-0.13916,0.19879,-0.14672,0.20635,0.02532,-0.11931,0.24172],[0.09564,-0.18528,0.09578,-0.03181,-0.13313,0.24737,-0.35234,0.21128,-0.39456,0.00687,-0.29429,0.16429,0.15441,-0.29634,0.13783,-0.31064,0.17747,-0.10203,0.33047,-0.36052,0.14837,-0.05492,0.14316,-0.00959,-0.40334,-0.31742,0.08048,-0.06008,-0.06183,-0.26228,-0.45183,0.00035],[0.04717,-0.00967,0.11904,0.2191,-0.40013,-0.11978,-0.37538,0.08831,-0.02991,-0.13563,-0.44977,-0.16051,0.17587,-0.4153,0.05878,-0.05656,-0.22508,-0.22828,0.51746,-0.0957,0.21519,0.13419,0.43216,0.19116,-0.24187,-0.50651,0.05795,0.15345,0.08461,0.04508,-0.1352,-0.01437]],"b1":[0.30598,-0.29032,0.25177,-0.00353,0.24778,0.1429,0.43637,0.1365,-0.05288,0.54186,0.2074,0.18968,0.01334,0.16684,0.31277,-0.0652,0.44286,-0.05891,0.34225,-0.07613,0.27342,0.15823,-0.04005,0.2612,0.34178,-0.1744,0.00459,0.20964,-0.05369,0.16015,0.47306,0.48354],"w2":[[0.02806,-0.53214,0.52864,0.07566,-0.04224,-0.02505],[0.67891,-0.14298,0.18263,-0.23715,-0.10834,-0.82944],[-0.51214,0.6288,-0.35761,-0.20662,0.2653,-0.3705],[-0.20102,0.49802,-0.27468,-0.20194,0.48543,0.03798],[0.05336,0.12372,0.15716,0.73246,-0.37539,-0.54158],[-1.11942,-0.33278,-0.11186,0.09148,0.29115,0.26818],[0.54687,0.06992,-0.27076,-0.63471,0.42012,-0.31242],[-0.69294,-0.08239,0.46437,-0.38569,-0.38451,0.82005],[0.35479,-0.30406,-1.1049,0.71421,-0.08089,0.47778],[-0.69183,-0.31576,0.33368,-0.41914,-0.55536,0.17717],[0.67849,0.05674,-0.85805,-0.10617,0.18308,-0.05538],[-0.38403,-0.58001,0.32222,0.10897,-0.03286,0.83163],[0.04905,0.44298,-0.48911,-0.58938,-0.12065,-0.01789],[-0.59542,-0.28919,-1.13542,1.12949,0.25236,0.65153],[0.13971,0.10089,-0.25065,-0.12421,0.65014,-0.06183],[-0.70269,-0.06567,-0.5342,0.82916,-0.29227,-0.01445],[0.14196,-0.32011,0.42119,0.29993,0.61086,-0.71543],[0.31502,-0.13908,0.34171,0.01087,-0.10066,-0.36544],[-0.18838,-0.12353,0.82518,-0.34534,0.70852,0.0874],[0.39022,-0.18851,0.02264,0.38908,-0.67122,-0.55937],[-0.71168,0.30762,-0.0859,-0.0095,-0.0248,0.02055],[0.11817,0.07551,0.6996,-0.26875,-0.09768,-0.5028],[0.09899,0.24182,0.47727,-0.18444,-0.39724,-0.84186],[-0.47621,-0.27337,0.6897,-0.52506,-0.83257,0.63645],[0.71391,-0.43019,-1.03397,-0.01606,0.19367,0.48172],[0.22016,-0.22066,-0.4333,0.67377,-0.23387,-0.61401],[-0.2131,-0.34429,-0.1449,-0.26171,0.61485,0.10097],[-0.99019,-0.60633,-0.44863,0.51088,0.48988,0.29987],[-0.53685,0.13754,0.44263,0.43568,-0.19429,-0.37069],[-1.08996,0.38487,-1.13795,1.47246,0.27816,-0.50347],[0.169,-0.01347,0.4759,-0.38657,-0.58566,0.42957],[-0.43999,0.67774,-0.11398,-0.48599,-0.38411,0.33674]],"b2":[0.29886,-0.43218,-0.15759,-0.07509,0.0959,0.13154]};
+// --- detectors (same logic for live sound and files) ---
+// --- sound model (version 0): 32 bands over the last 1 second -> 6 kinds of sound ---
+function bands(p, sr) {
+  const bw = sr / N, e = MODEL.edges, out = new Float32Array(32);
+  for (let k = 0; k < 32; k++) {
+    const lo = Math.max(1, Math.floor(e[k] / bw)), hi = Math.max(Math.floor(e[k] / bw) + 1, Math.ceil(e[k + 1] / bw));
+    let s = 0; for (let i = lo; i < hi; i++) s += p[i];
+    out[k] = db(s / (hi - lo));
+  }
+  return out;
+}
+function predict(frames) {
+  const n = frames.length, mu = new Array(32).fill(0), sd = new Array(32).fill(0);
+  for (const fr of frames) for (let k = 0; k < 32; k++) mu[k] += fr[k] / n;
+  for (const fr of frames) for (let k = 0; k < 32; k++) sd[k] += (fr[k] - mu[k]) ** 2 / n;
+  const avg = mu.reduce((a, b) => a + b, 0) / 32;
+  const x = mu.map(v => v - avg).concat(sd.map(Math.sqrt)).map((v, i) => (v - MODEL.mean[i]) / MODEL.scale[i]);
+  const h = MODEL.b1.map((b, j) => { let s = b; for (let i = 0; i < x.length; i++) s += x[i] * MODEL.w1[i][j]; return Math.max(0, s); });
+  const o = MODEL.b2.map((b, k) => { let s = b; for (let j = 0; j < h.length; j++) s += h[j] * MODEL.w2[j][k]; return s; });
+  const mx = Math.max(...o), ex = o.map(v => Math.exp(v - mx)), sum = ex.reduce((a, b) => a + b, 0);
+  const pr = {}; MODEL.classes.forEach((c, k) => pr[c] = ex[k] / sum);
+  return pr;
+}
+function topSound(pr) { let best = 0; MODEL.classes.forEach((c, k) => { if (pr[c] > pr[MODEL.classes[best]]) best = k; }); return { name: MODEL.names[best], key: MODEL.classes[best], p: pr[MODEL.classes[best]] }; }
+
+const SENS = [{ w: 20, m: 16, b: 10 }, { w: 15, m: 12, b: 8 }, { w: 10, m: 8, b: 6 }];
+function makeDetector() {
+  return { t: 0, base: null, wOn: 0, wOff: 99, armed: true, whistles: [], bOn: 0, burnerSec: 0, burner: false,
+    milk: null, frames: [], probs: null, hot: 0, boil: 0, heard: {} };
+}
+function step(d, f, sens, p, rate) {
+  const S = SENS[sens];
+  d.t += HOP_S;
+  if (!d.base) d.base = { low: f.low, mid: f.mid, high: f.high };
+  if (d.t <= 3) for (const k of ['low', 'mid', 'high']) d.base[k] += 0.3 * (f[k] - d.base[k]);
+  const ev = [];
+  d.frames.push(bands(p, rate)); if (d.frames.length > 10) d.frames.shift();
+  const pr = d.probs = d.frames.length === 10 ? predict(d.frames) : null;
+  if (pr) { const t = topSound(pr); d.heard[t.key] = (d.heard[t.key] || 0) + HOP_S; }
+  // whistle: high sounds far above the quiet level held for 0.6 s, or the model is sure it's a whistle
+  const loudHigh = d.t > 3 && ((f.high > d.base.high + S.w && f.tone > 8) || (pr && pr.whistle > 0.9 && f.tone > 8));
+  if (loudHigh) { d.wOn += HOP_S; d.wOff = 0; } else { d.wOff += HOP_S; if (d.wOff > 0.3) d.wOn = 0; }
+  if (d.armed && d.wOn >= 1.0) { d.armed = false; d.whistles.push(d.t); ev.push('whistle'); }
+  if (!d.armed && d.wOff >= 1.5) d.armed = true;
+  // burner: steady low roar above the quiet level
+  const cooking = pr && (pr.flame + pr.steam + pr.heating + pr.boiling + pr.whistle) > 0.8;
+  const roar = f.low > d.base.low + S.b || cooking;
+  d.bOn = roar ? Math.min(d.bOn + HOP_S, 10) : Math.max(d.bOn - HOP_S * 2, 0);
+  const was = d.burner; d.burner = d.bOn >= 5 ? true : d.bOn === 0 ? false : d.burner;
+  if (d.burner) d.burnerSec += HOP_S; else if (was) d.burnerSec = 0;
+  // milk: sound slowly gets louder as it heats
+  if (d.milk) {
+    const m = d.milk; m.n++;
+    if (m.n <= 50) { m.start = m.n === 1 ? f.mid : m.start + (f.mid - m.start) / m.n; m.smooth = m.start; }
+    else { m.smooth += 0.05 * (f.mid - m.smooth); m.rise = m.smooth - m.start; m.level = Math.max(0, Math.min(1, m.rise / S.m));
+      d.hot = pr && pr.heating > 0.6 ? d.hot + HOP_S : 0;
+      d.boil = pr && pr.boiling > 0.6 ? d.boil + HOP_S : 0;
+      if (d.hot >= 3) m.level = Math.max(m.level, 0.8);
+      if (!m.done && (m.level >= 1 || d.boil >= 2)) { m.done = true; m.at = d.t; m.why = d.boil >= 2 ? 'boiling' : 'rising'; ev.push('milk'); } }
+  }
+  // quiet level drifts slowly, only while things are calm
+  if (!loudHigh) for (const k of ['low', 'mid', 'high']) if (f[k] < d.base[k] + 3) d.base[k] += 0.01 * (f[k] - d.base[k]);
+  return ev;
+}
+
+// --- sound graph ---
+let floorDb = null;
+function colour(v) { const x = Math.max(0, Math.min(1, (v - floorDb + 5) / 45)); return `hsl(${30 + 25 * x} ${70 + 25 * x}% ${4 + 62 * x * x}%)`; }
+function column(cv, p, sr, x, w) {
+  const g = cv.getContext('2d'), h = cv.height, bw = sr / N, top = Math.min(MAXF, sr / 2), vals = [];
+  for (let y = 0; y < h; y++) {
+    const f0 = top * (1 - (y + 1) / h), f1 = top * (1 - y / h);
+    let m = 0; for (let i = Math.floor(f0 / bw); i <= Math.ceil(f1 / bw) && i < p.length; i++) if (p[i] > m) m = p[i];
+    vals.push(db(m));
+  }
+  const med = vals.slice().sort((a, b) => a - b)[Math.floor(h / 2)];
+  floorDb = floorDb === null ? med : floorDb + 0.03 * (med - floorDb);
+  vals.forEach((v, y) => { g.fillStyle = colour(v); g.fillRect(x, y, w, 1); });
+}
+function fit(cv) { const r = cv.getBoundingClientRect(); cv.width = Math.max(200, Math.round(r.width)); cv.height = 150; const g = cv.getContext('2d'); g.fillStyle = '#120e0a'; g.fillRect(0, 0, cv.width, cv.height); }
+
+// --- beeps ---
+let ctx = null;
+function beep(times) {
+  if (!ctx) return;
+  for (let i = 0; i < times; i++) {
+    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + i * 0.45;
+    o.frequency.value = 1046; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.4, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+    o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + 0.32);
+  }
+  try { navigator.vibrate && navigator.vibrate([300, 150, 300, 150, 300]); } catch (e) {}
+}
+
+// --- tabs ---
+document.querySelectorAll('[role=tab]').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('[role=tab]').forEach(x => x.setAttribute('aria-selected', x === b));
+  for (const s of ['listen', 'record', 'file']) $('p-' + s).hidden = s !== b.dataset.tab;
+  if (b.dataset.tab === 'listen') fit($('g-live'));
+  if (b.dataset.tab === 'file' && !fileShown) fit($('g-file'));
+}));
+
+// --- microphone ---
+let stream = null, node = null, ring = new Float32Array(N), rpos = 0, sr = 48000, timer = null, wake = null;
+const rec = { on: false, chunks: [], frac: 0, last: 0, n: 0, start: 0, marks: [], rise: null };
+async function startMic() {
+  if (stream) return true;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { say('bad', 'Microphone not available here', 'Open this page from an https:// link in Chrome.'); return false; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  } catch (e) { say('bad', 'Microphone blocked', 'Allow the microphone for this page in your browser settings, then try again.'); return false; }
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  await ctx.resume();
+  sr = ctx.sampleRate;
+  const src = ctx.createMediaStreamSource(stream);
+  node = ctx.createScriptProcessor(4096, 1, 1);
+  const mute = ctx.createGain(); mute.gain.value = 0;
+  src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+  node.onaudioprocess = e => {
+    const x = e.inputBuffer.getChannelData(0);
+    for (let i = 0; i < x.length; i++) { ring[rpos] = x[i]; rpos = (rpos + 1) % N; }
+    if (rec.on) keep(x);
+  };
+  $('mic').textContent = 'Microphone on';
+  keepAwake();
+  return true;
+}
+async function keepAwake() { try { if ('wakeLock' in navigator) wake = await navigator.wakeLock.request('screen'); } catch (e) {} }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && stream) keepAwake(); });
+function frame() { const x = new Float32Array(N); for (let i = 0; i < N; i++) x[i] = ring[(rpos + i) % N]; return x; }
+
+// --- listen tab ---
+let det = null, listening = false, alarm = null, wTarget = 3, warnedBurner = false, cooker = false;
+function say(kind, big, small) { const s = $('status'); s.className = 'alert a-' + kind; $('s-big').textContent = big; $('s-small').textContent = small; }
+function ring3(kind, big, small) { say(kind, big, small); beep(3); $('ack').hidden = false; clearInterval(alarm); alarm = setInterval(() => beep(3), 6000); }
+$('ack').addEventListener('click', () => { clearInterval(alarm); alarm = null; $('ack').hidden = true; say('calm', 'Listening', 'All quiet for now.'); });
+const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+function tick() {
+  const p = power(frame()), f = features(p, sr), cv = $('g-live'), g = cv.getContext('2d');
+  g.drawImage(cv, -2, 0); column(cv, p, sr, cv.width - 2, 2);
+  if (!listening) return;
+  const ev = step(det, f, +$('sens').value, p, sr);
+  if (det.probs) { const t = topSound(det.probs); $('hears').textContent = t.p > 0.5 ? `${t.name} (${t.p > 0.8 ? 'sure' : 'maybe'})` : 'not sure'; }
+  $('w-count').textContent = det.whistles.length;
+  $('b-state').textContent = det.burner ? `On, ${Math.floor(det.burnerSec / 60)} min` : 'Off';
+  if (det.milk) { $('m-bar').style.width = Math.round((det.milk.level || 0) * 100) + '%'; if (!det.milk.done) $('m-text').textContent = det.milk.n <= 50 ? 'Learning the starting sound…' : det.milk.level > 0.6 ? 'Getting hot. Stay close.' : 'Heating up.'; }
+  if (ev.includes('whistle')) { beep(1); if (det.whistles.length >= wTarget) ring3('bad', `${det.whistles.length} whistles done`, 'Turn off the cooker.'); }
+  if (ev.includes('milk')) { const b = det.milk.why === 'boiling'; $('m-text').textContent = b ? 'Milk is boiling.' : 'Milk is about to boil.'; ring3(b ? 'bad' : 'warn', b ? 'Milk is boiling' : 'Milk is about to boil', 'Turn the flame down now.'); }
+  if (det.burner && !warnedBurner && det.burnerSec >= +$('b-limit').value * 60) { warnedBurner = true; ring3('bad', `Burner on for ${$('b-limit').value} minutes`, 'Check the stove.'); }
+  if (!det.burner) warnedBurner = false;
+  if (!alarm && $('ack').hidden) say('calm', 'Listening', det.burner ? 'Flame sound heard.' : 'All quiet for now.');
+}
+$('go').addEventListener('click', async () => {
+  if (listening) { listening = false; $('go').textContent = 'Start listening'; say('calm', 'Stopped', 'Tap start to listen again.'); return; }
+  if (!await startMic()) return;
+  fit($('g-live'));
+  det = makeDetector(); listening = true; warnedBurner = false;
+  $('go').textContent = 'Stop listening'; say('calm', 'Listening', 'Learning how your kitchen sounds when quiet…');
+  if (!timer) timer = setInterval(tick, HOP_S * 1000);
+});
+$('m-btn').addEventListener('click', () => {
+  if (!listening) { say('warn', 'Start listening first', 'Then tap Watch milk.'); return; }
+  if (det.milk) { det.milk = null; $('m-btn').textContent = 'Watch milk'; $('m-text').textContent = 'Not watching milk.'; $('m-bar').style.width = '0'; return; }
+  det.milk = { n: 0, start: 0, smooth: 0, level: 0, done: false }; $('m-btn').textContent = 'Stop watching';
+});
+$('w-minus').addEventListener('click', () => { wTarget = Math.max(1, wTarget - 1); $('w-target').textContent = wTarget; });
+$('w-plus').addEventListener('click', () => { wTarget = Math.min(10, wTarget + 1); $('w-target').textContent = wTarget; });
+$('w-reset').addEventListener('click', () => { if (det) det.whistles = []; $('w-count').textContent = '0'; });
+
+// --- record tab ---
+const OUT = 16000;
+let label = 'milk';
+$('labels').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+  if (rec.on) return;
+  label = b.dataset.l; $('labels').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
+}));
+function keep(x) {
+  const ratio = sr / OUT, out = [];
+  let pos = rec.frac;
+  while (pos < x.length - 1) {
+    let v;
+    if (pos < 0) v = rec.last + (x[0] - rec.last) * (pos + 1);
+    else { const i = Math.floor(pos), t = pos - i; v = x[i] + (x[i + 1] - x[i]) * t; }
+    out.push(Math.max(-1, Math.min(1, v)) * 32767);
+    pos += ratio;
+  }
+  rec.frac = pos - x.length; rec.last = x[x.length - 1];
+  const c = Int16Array.from(out); rec.chunks.push(c); rec.n += c.length;
+  if (rec.n > OUT * 60 * 20) stopRec();
+}
+function wav(chunks, n) {
+  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, OUT, true); v.setUint32(28, OUT * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+  let o = 44; for (const c of chunks) for (let i = 0; i < c.length; i++, o += 2) v.setInt16(o, c[i], true);
+  return new Blob([buf], { type: 'audio/wav' });
+}
+const names = { milk: 'Milk heating', cooker: 'Cooker', burner: 'Burner only', noise: 'Kitchen noise' };
+let recTimer = null, saved = 0;
+const recSec = () => rec.n / OUT;
+$('r-go').addEventListener('click', async () => {
+  if (rec.on) { stopRec(); return; }
+  if (!await startMic()) { $('r-marks').textContent = 'Microphone not available. Open this page from an https:// link and allow the microphone.'; return; }
+  Object.assign(rec, { on: true, chunks: [], frac: 0, last: 0, n: 0, start: Date.now(), marks: [], rise: null });
+  $('r-go').textContent = 'Stop and save'; $('r-go').classList.add('on');
+  $('r-rise').disabled = label !== 'milk'; $('r-whistle').disabled = label !== 'cooker';
+  $('r-marks').textContent = 'Recording. Tap the button at the exact moment it happens.';
+  recTimer = setInterval(() => { $('r-time').textContent = mmss(recSec()); }, 500);
+});
+$('r-rise').addEventListener('click', () => { rec.rise = recSec(); $('r-marks').textContent = `Milk rising marked at ${mmss(rec.rise)}.`; });
+$('r-whistle').addEventListener('click', () => { rec.marks.push(recSec()); $('r-marks').textContent = `Whistles marked: ${rec.marks.map(mmss).join(', ')}`; });
+function stamp(d) { const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`; }
+function stopRec() {
+  if (!rec.on) return;
+  rec.on = false; clearInterval(recTimer);
+  $('r-go').textContent = 'Start recording'; $('r-go').classList.remove('on'); $('r-rise').disabled = true; $('r-whistle').disabled = true;
+  const len = recSec();
+  if (len < 1) { $('r-marks').textContent = 'Too short, nothing saved.'; return; }
+  const d = new Date(rec.start);
+  let name = `${label}_${stamp(d)}`;
+  if (rec.rise != null) name += `_rise-${Math.round(rec.rise)}s`;
+  if (rec.marks.length) name += `_whistles-${rec.marks.length}`;
+  name += '.wav';
+  const url = URL.createObjectURL(wav(rec.chunks, rec.n));
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  const details = [d.toLocaleDateString('en-IN'), names[label], name, d.toLocaleTimeString('en-IN'), rec.rise != null ? mmss(rec.rise) : rec.marks.map(mmss).join(' '), mmss(len)].join('\t');
+  if (!saved) $('clips').innerHTML = '';
+  saved++;
+  const li = document.createElement('li');
+  const info = document.createElement('span'); info.textContent = `${names[label]} · ${mmss(len)}`;
+  const link = document.createElement('a'); link.href = url; link.download = name; link.textContent = 'Save again';
+  const copy = document.createElement('button'); copy.textContent = 'Copy details';
+  copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(details); copy.textContent = 'Copied'; } catch (e) { copy.textContent = 'Copy not allowed'; } });
+  li.append(info, link, copy); $('clips').prepend(li);
+  $('r-marks').textContent = `Saved ${name}`; $('r-time').textContent = '0:00';
+}
+
+// --- check a file tab ---
+let fileShown = false;
+$('f-in').addEventListener('change', async e => {
+  const file = e.target.files[0]; if (!file) return;
+  const out = $('f-out'); out.textContent = 'Reading the file…';
+  try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    const ab = await ac.decodeAudioData(await file.arrayBuffer());
+    ac.close && ac.close();
+    const r = analyse(ab, +$('sens').value);
+    fileShown = true;
+    show(r, file.name);
+  } catch (err) { out.textContent = 'Could not read this file. Try a .wav or .mp3 file.'; }
+});
+function analyse(ab, sens) {
+  const rate = ab.sampleRate, len = ab.length, ch = ab.numberOfChannels, mono = new Float32Array(len);
+  for (let c = 0; c < ch; c++) { const d = ab.getChannelData(c); for (let i = 0; i < len; i++) mono[i] += d[i] / ch; }
+  const hop = Math.round(rate * HOP_S), d = makeDetector(); d.milk = { n: 0, start: 0, smooth: 0, level: 0, done: false };
+  const cv = $('g-file'); fit(cv); floorDb = null;
+  const frames = Math.max(1, Math.floor((len - N) / hop)), every = Math.max(1, Math.ceil(frames / cv.width));
+  let maxBurner = 0, col = 0;
+  for (let k = 0; k * hop + N <= len; k++) {
+    const p = power(mono.subarray(k * hop, k * hop + N));
+    step(d, features(p, rate), sens, p, rate);
+    maxBurner = Math.max(maxBurner, d.burnerSec);
+    if (k % every === 0) { column(cv, p, rate, col, 1); col++; }
+  }
+  return { secs: len / rate, whistles: d.whistles, burner: maxBurner, milk: d.milk, heard: d.heard };
+}
+function show(r, name) {
+  const out = $('f-out'); out.innerHTML = '';
+  const add = (t, cls) => { const p = document.createElement('p'); p.textContent = t; p.style.margin = '6px 0'; if (cls) p.className = cls; out.append(p); };
+  add(`${name} · ${mmss(r.secs)} long`, 'muted');
+  add(r.whistles.length ? `Whistles found: ${r.whistles.length}, at ${r.whistles.map(mmss).join(', ')}` : 'No whistles found.');
+  add(r.burner >= 5 ? `Flame sound heard for about ${Math.max(1, Math.round(r.burner / 60))} min.` : 'No steady flame sound found.');
+  add(r.milk && r.milk.done ? `${r.milk.why === 'boiling' ? 'Boiling heard' : 'Sound got much louder'} at ${mmss(r.milk.at)}. If this is milk, that is when it would warn you.` : 'The sound did not get steadily louder.');
+  const tot = Object.values(r.heard).reduce((a, b) => a + b, 0);
+  if (tot) add('The page mostly heard: ' + MODEL.classes.map((c, k) => [MODEL.names[k], (r.heard[c] || 0) / tot]).filter(x => x[1] >= 0.1).sort((a, b) => b[1] - a[1]).map(x => `${x[0]} (${x[1] >= 0.5 ? 'most of the time' : 'some of the time'})`).join(', ') + '.');
+}
+
+window.addEventListener('resize', () => { if (!$('p-listen').hidden && !listening) fit($('g-live')); });
+fit($('g-live'));
+}
+</script>
+</body>
+</html>
